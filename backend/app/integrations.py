@@ -8,7 +8,7 @@ import re
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate, parseaddr
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 
 import httpx
 
@@ -133,6 +133,41 @@ def smtp_send_auto_reply(
     message["X-Auto-Response-Suppress"] = "All"
     _deliver(message)
     return message
+
+
+def internal_addresses(value: str) -> list[str]:
+    """The addresses of ``value`` that belong to INTERNAL_SENDER_DOMAINS; raises otherwise."""
+    domains = {
+        item.strip().lower()
+        for item in get_settings().internal_sender_domains.split(",")
+        if item.strip()
+    }
+    addresses = [item.strip() for item in value.split(",") if item.strip()]
+    for address in addresses:
+        _, parsed = parseaddr(address)
+        if "@" not in parsed or parsed.rpartition("@")[2].lower() not in domains:
+            raise RuntimeError("Solo se admiten direcciones internas para los avisos por correo")
+    return addresses
+
+
+def smtp_send_internal_alert(*, to: str, subject: str, text: str) -> None:
+    """Notice to the team itself (app.notifications), allowed under READ_ONLY_MODE.
+
+    It never reaches customers: every recipient must belong to INTERNAL_SENDER_DOMAINS.
+    """
+    settings = get_settings()
+    if not settings.smtp_host or not settings.smtp_from:
+        raise RuntimeError("SMTP no configurado")
+    recipients = internal_addresses(to)
+    if not recipients:
+        raise RuntimeError("NOTIFICATION_EMAIL_TO no está configurado")
+    message = build_email(
+        to=", ".join(recipients), subject=subject, text=text, message_id=make_msgid("avantia")
+    )
+    message["Date"] = formatdate(localtime=True)
+    message["Auto-Submitted"] = "auto-generated"
+    message["X-Auto-Response-Suppress"] = "All"
+    _deliver(message)
 
 
 DATA_IMAGE = re.compile(

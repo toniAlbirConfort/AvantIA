@@ -33,6 +33,9 @@ $env:PYTHONIOENCODING = if ([Console]::OutputEncoding.CodePage -eq 65001) {
 }
 
 $env:AVANTIO_IMPORT_DIR = $importPath
+# Marker of the automatic sign-in (app.avantio_chrome_export.AutoLogin): while it exists, an
+# expired session waits for a person. set-avantio-credential.ps1 removes it.
+$env:AVANTIO_AUTOLOGIN_STATE = Join-Path $localAvantiaPath 'avantio-autologin.txt'
 $env:PYTHONPATH = Join-Path $repoRoot 'backend'
 
 function Write-SyncLog {
@@ -123,6 +126,9 @@ function Invoke-AvantioSync {
             return $false
         }
 
+        if (@($exportOutput | ForEach-Object { [string]$_ }) -match 'renovada automáticamente') {
+            Write-SyncLog -Message 'Sesión de Avantio renovada automáticamente.'
+        }
         $importOutput = Invoke-ComposeWorker -Arguments @('import', $containerCsvPath)
         $summary = @($importOutput | ForEach-Object { [string]$_ }) -join ' '
         Write-SyncLog -Message $(if ($summary) { $summary } else { 'Sincronización completada.' })

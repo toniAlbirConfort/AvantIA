@@ -308,3 +308,156 @@ def test_hit_test_detects_folded_submenu_entries_in_a_shadow_root():
                 await browser.close()
 
     asyncio.run(run())
+
+
+class LoginField:
+    def __init__(self, page, selector: str, visible):
+        self.page = page
+        self.selector = selector
+        self.visible = visible
+
+    async def count(self):
+        return 1 if self.visible() else 0
+
+    def nth(self, index: int):
+        assert index == 0
+        return self
+
+    async def is_visible(self):
+        return self.visible()
+
+    async def fill(self, value: str):
+        self.page.filled[self.selector] = value
+
+    async def click(self):
+        self.page.submitted += 1
+
+    async def press(self, key: str):
+        self.page.submitted += 1
+
+
+class LoginPage:
+    """Avantio login form; ``outcome`` is what happens after submitting it."""
+
+    def __init__(self, outcome: str = "accepted"):
+        self.outcome = outcome
+        self.filled: dict[str, str] = {}
+        self.submitted = 0
+
+    def form_visible(self) -> bool:
+        return not (self.submitted and self.outcome == "accepted")
+
+    def locator(self, selector: str):
+        if selector in ("#user_name", 'input[type="password"]', "#login_button"):
+            return LoginField(self, selector, self.form_visible)
+        if selector.startswith("avantio-request-access-extension"):
+            return LoginField(
+                self, selector, lambda: bool(self.submitted) and self.outcome == "otp"
+            )
+        return LoginField(self, selector, lambda: False)
+
+    async def wait_for_timeout(self, milliseconds):
+        pass
+
+
+def make_auto_login(tmp_path, credential=("operador", "secreto")):
+    return avantio_chrome_export.AutoLogin(
+        tmp_path / "avantio-autologin.txt", read_credential=lambda: credential
+    )
+
+
+def test_auto_login_fills_the_form_and_keeps_the_marker_until_confirmed(tmp_path):
+    page = LoginPage("accepted")
+    auto_login = make_auto_login(tmp_path)
+    asyncio.run(auto_login.sign_in(page))
+    assert page.filled == {"#user_name": "operador", 'input[type="password"]': "secreto"}
+    assert page.submitted == 1
+    assert auto_login.state_path.is_file()
+    assert not auto_login.renewed
+
+    auto_login.confirm()
+    assert not auto_login.state_path.exists()
+    assert auto_login.renewed
+
+
+def test_auto_login_stops_when_avantio_asks_for_a_verification_code(tmp_path):
+    auto_login = make_auto_login(tmp_path)
+    with pytest.raises(ExportError, match="código de verificación"):
+        asyncio.run(auto_login.sign_in(LoginPage("otp")))
+    assert "código de verificación" in auto_login.state_path.read_text(encoding="utf-8")
+
+    second = LoginPage("accepted")
+    with pytest.raises(ExportError, match="en pausa"):
+        asyncio.run(auto_login.sign_in(second))
+    assert second.submitted == 0
+
+
+def test_rejected_password_is_not_retried_until_an_export_succeeds(tmp_path):
+    auto_login = make_auto_login(tmp_path)
+    with pytest.raises(ExportError, match="no aceptó"):
+        asyncio.run(auto_login.sign_in(LoginPage("rejected")))
+
+    retry = LoginPage("accepted")
+    with pytest.raises(ExportError, match="en pausa"):
+        asyncio.run(auto_login.sign_in(retry))
+    assert retry.submitted == 0
+
+    auto_login.clear()  # a person signed in and the next export succeeded
+    asyncio.run(auto_login.sign_in(retry))
+    assert retry.submitted == 1
+
+
+def test_auto_login_needs_a_saved_credential(tmp_path):
+    page = LoginPage()
+    auto_login = make_auto_login(tmp_path, credential=None)
+    with pytest.raises(ExportError, match="no hay credencial guardada"):
+        asyncio.run(auto_login.sign_in(page))
+    assert page.submitted == 0
+    assert not auto_login.state_path.exists()
+
+
+def test_auto_login_is_disabled_without_a_marker_path():
+    page = LoginPage()
+    auto_login = avantio_chrome_export.AutoLogin(None, read_credential=lambda: ("u", "p"))
+    with pytest.raises(ExportError, match="Inicia sesión en el Chrome dedicado"):
+        asyncio.run(auto_login.sign_in(page))
+    assert page.submitted == 0
+
+
+class ReloadPage(LoginPage):
+    def __init__(self, form_after_reload: bool):
+        super().__init__("accepted")
+        self.form_after_reload = form_after_reload
+        self.reloaded = False
+
+    def form_visible(self) -> bool:
+        if self.reloaded:
+            return self.form_after_reload
+        return super().form_visible()
+
+    async def goto(self, url, **kwargs):
+        self.reloaded = True
+        return None
+
+
+def test_login_form_back_after_reload_counts_as_rejected(tmp_path):
+    auto_login = make_auto_login(tmp_path)
+    with pytest.raises(ExportError, match="no aceptó"):
+        asyncio.run(
+            avantio_chrome_export._sign_in_again(
+                ReloadPage(form_after_reload=True), auto_login, "https://app.avantio.pro/", "403"
+            )
+        )
+    assert auto_login.state_path.is_file()
+    assert not auto_login.renewed
+
+
+def test_sign_in_again_confirms_when_the_reloaded_page_has_no_form(tmp_path):
+    auto_login = make_auto_login(tmp_path)
+    asyncio.run(
+        avantio_chrome_export._sign_in_again(
+            ReloadPage(form_after_reload=False), auto_login, "https://app.avantio.pro/", "403"
+        )
+    )
+    assert auto_login.renewed
+    assert not auto_login.state_path.exists()

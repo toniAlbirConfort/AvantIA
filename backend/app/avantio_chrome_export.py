@@ -218,6 +218,202 @@ async def _login_form_visible(page) -> bool:
     return False
 
 
+# Generic credential in the Windows Credential Manager of the account that runs the task,
+# saved by scripts/set-avantio-credential.ps1. It never goes through .env, Git or Docker.
+CREDENTIAL_TARGET = "AvantIA/Avantio"
+USERNAME_SELECTORS = (
+    "#user_name",
+    'input[name="user_name"]',
+    'input[autocomplete="username"]',
+    'input[type="email"]',
+)
+LOGIN_BUTTON_SELECTORS = ("#login_button", 'input[type="submit"]', 'button[type="submit"]')
+# Avantio ships an access-verification module that stays hidden (show="false") on a known
+# device. If it shows up, a person has to type the code: the export never tries to get it.
+OTP_PRESENT_SELECTORS = ('avantio-request-access-extension:not([show="false"])',)
+OTP_VISIBLE_SELECTORS = (
+    'input[autocomplete="one-time-code"]',
+    'input[name*="otp" i]',
+    'input[id*="otp" i]',
+)
+LOGIN_WAIT_STEPS = 120
+EXPIRED = "La sesión de Avantio ha caducado"
+SIGN_IN_YOURSELF = "Inicia sesión en el Chrome dedicado."
+
+
+def read_windows_credential(target: str = CREDENTIAL_TARGET) -> tuple[str, str] | None:
+    """User and password of a generic Windows credential, or None if there is none."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class CREDENTIALW(ctypes.Structure):
+        _fields_ = [
+            ("Flags", wintypes.DWORD),
+            ("Type", wintypes.DWORD),
+            ("TargetName", wintypes.LPWSTR),
+            ("Comment", wintypes.LPWSTR),
+            ("LastWritten", wintypes.FILETIME),
+            ("CredentialBlobSize", wintypes.DWORD),
+            ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+            ("Persist", wintypes.DWORD),
+            ("AttributeCount", wintypes.DWORD),
+            ("Attributes", ctypes.c_void_p),
+            ("TargetAlias", wintypes.LPWSTR),
+            ("UserName", wintypes.LPWSTR),
+        ]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.CredReadW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(CREDENTIALW)),
+    ]
+    advapi32.CredReadW.restype = wintypes.BOOL
+    advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    pointer = ctypes.POINTER(CREDENTIALW)()
+    if not advapi32.CredReadW(target, 1, 0, ctypes.byref(pointer)):  # CRED_TYPE_GENERIC
+        return None
+    try:
+        credential = pointer.contents
+        blob = ctypes.string_at(credential.CredentialBlob, credential.CredentialBlobSize)
+        username = credential.UserName or ""
+        password = blob.decode("utf-16-le")
+    finally:
+        advapi32.CredFree(pointer)
+    if not username or not password:
+        return None
+    return username, password
+
+
+class AutoLogin:
+    """Sign in again when Avantio shows its login form, at most once per expiry.
+
+    Before submitting, a marker file records the attempt. It is removed when the form goes
+    away and after every successful export. If the attempt is rejected or Avantio asks for a
+    verification code, the marker stays and later runs do not try again until a person signs
+    in and an export succeeds: a wrong password is never retried every 15 minutes.
+    """
+
+    def __init__(self, state_path: Path | None, read_credential=read_windows_credential):
+        self.state_path = state_path
+        self.read_credential = read_credential
+        self.renewed = False
+
+    @classmethod
+    def from_environment(cls) -> AutoLogin:
+        value = os.environ.get("AVANTIO_AUTOLOGIN_STATE", "").strip()
+        return cls(Path(value) if value else None)
+
+    def _paused_reason(self) -> str | None:
+        if self.state_path is None or not self.state_path.is_file():
+            return None
+        try:
+            reason = self.state_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            reason = ""
+        return reason or "intento anterior sin terminar"
+
+    def _pause(self, reason: str) -> None:
+        assert self.state_path is not None
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(reason, encoding="utf-8")
+
+    def clear(self) -> None:
+        if self.state_path is not None:
+            self.state_path.unlink(missing_ok=True)
+
+    async def sign_in(self, page) -> None:
+        if self.state_path is None:
+            raise ExportError(f"{EXPIRED}. {SIGN_IN_YOURSELF}")
+        paused = self._paused_reason()
+        if paused:
+            raise ExportError(
+                f"{EXPIRED} y el inicio automático está en pausa ({paused}). {SIGN_IN_YOURSELF}"
+            )
+        credential = self.read_credential()
+        if credential is None:
+            raise ExportError(
+                f"{EXPIRED} y no hay credencial guardada para el inicio automático. "
+                f"{SIGN_IN_YOURSELF}"
+            )
+        username_field = await _first_visible(page, USERNAME_SELECTORS)
+        password_field = await _first_visible(page, ('input[type="password"]',))
+        if username_field is None or password_field is None:
+            raise ExportError(
+                f"{EXPIRED} y no se reconoce el formulario de acceso. {SIGN_IN_YOURSELF}"
+            )
+
+        self._pause("intento anterior sin terminar")
+        username, password = credential
+        await username_field.fill(username)
+        await password_field.fill(password)
+        button = await _first_visible(page, LOGIN_BUTTON_SELECTORS)
+        if button is not None:
+            await button.click()
+        else:
+            await password_field.press("Enter")
+
+        for _ in range(LOGIN_WAIT_STEPS):
+            await page.wait_for_timeout(MENU_WAIT_MS)
+            try:
+                verification = await _verification_requested(page)
+                form_visible = await _login_form_visible(page)
+            except PlaywrightError:
+                # The submit navigates: the old document can vanish between two checks.
+                continue
+            if verification:
+                self._pause("Avantio pide un código de verificación")
+                raise ExportError(
+                    f"{EXPIRED} y Avantio pide un código de verificación. {SIGN_IN_YOURSELF}"
+                )
+            if not form_visible:
+                # The marker stays until confirm(): the form can vanish while the page reloads.
+                return
+        self.reject()
+
+    def confirm(self) -> None:
+        self.clear()
+        self.renewed = True
+
+    def reject(self) -> None:
+        self._pause("Avantio no aceptó el usuario o la contraseña guardados")
+        raise ExportError(
+            f"{EXPIRED} y Avantio no aceptó el usuario o la contraseña guardados. "
+            f"{SIGN_IN_YOURSELF}"
+        )
+
+
+async def _sign_in_again(page, auto_login: AutoLogin, url: str, blocked: str) -> None:
+    """Sign in, reopen ``url`` and confirm the login form is gone for good."""
+    await auto_login.sign_in(page)
+    response = await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+    if response is not None and response.status == 403:
+        raise ExportError(blocked)
+    if await _login_form_visible(page):
+        auto_login.reject()
+    auto_login.confirm()
+
+
+async def _first_visible(page, selectors: tuple[str, ...]):
+    for selector in selectors:
+        locator = page.locator(selector)
+        for index in range(await locator.count()):
+            candidate = locator.nth(index)
+            if await candidate.is_visible():
+                return candidate
+    return None
+
+
+async def _verification_requested(page) -> bool:
+    for selector in OTP_PRESENT_SELECTORS:
+        if await page.locator(selector).count():
+            return True
+    return await _first_visible(page, OTP_VISIBLE_SELECTORS) is not None
+
+
 async def _download(page, browser, destination: Path) -> None:
     import_root = destination.parent.resolve()
     download_dir: Path | None = None
@@ -299,8 +495,9 @@ async def _download(page, browser, destination: Path) -> None:
                 shutil.rmtree(resolved_download_dir, ignore_errors=True)
 
 
-async def export_reservations(output: Path) -> None:
+async def export_reservations(output: Path, auto_login: AutoLogin | None = None) -> None:
     output = _resolve_output(output)
+    auto_login = auto_login or AutoLogin(None)
     export_url = os.environ.get("AVANTIO_EXPORT_URL", "").strip()
     parsed_url = urlsplit(export_url)
     if parsed_url.scheme != "https" or parsed_url.hostname != "app.avantio.pro":
@@ -332,8 +529,8 @@ async def export_reservations(output: Path) -> None:
             if response is not None and response.status == 403:
                 raise ExportError("Avantio bloqueó la página con HTTP 403.")
             if await _login_form_visible(page):
-                raise ExportError(
-                    "La sesión de Avantio ha caducado. Inicia sesión en el Chrome dedicado."
+                await _sign_in_again(
+                    page, auto_login, HOME_URL, "Avantio bloqueó la página con HTTP 403."
                 )
 
             await _open_menu(page)
@@ -352,12 +549,14 @@ async def export_reservations(output: Path) -> None:
             if response is not None and response.status == 403:
                 raise ExportError("Avantio bloqueó el listado con HTTP 403.")
             if await _login_form_visible(page):
-                raise ExportError(
-                    "La sesión de Avantio ha caducado. Inicia sesión en el Chrome dedicado."
+                await _sign_in_again(
+                    page, auto_login, export_url, "Avantio bloqueó el listado con HTTP 403."
                 )
 
             await _click_visible_label(page, "Más acciones", ("button", "link"))
             await _download(page, browser, output)
+            # The session works again: a later expiry may sign in automatically once more.
+            auto_login.clear()
         except PlaywrightTimeoutError as exc:
             raise ExportError("Avantio no respondió dentro del tiempo límite.") from exc
         except PlaywrightError as exc:
@@ -377,7 +576,10 @@ def main() -> int:
     safe_output: Path | None = None
     try:
         safe_output = _resolve_output(args.output)
-        asyncio.run(export_reservations(safe_output))
+        auto_login = AutoLogin.from_environment()
+        asyncio.run(export_reservations(safe_output, auto_login))
+        if auto_login.renewed:
+            print("Sesión de Avantio renovada automáticamente.")
         print("Exportación CSV completada.")
         return 0
     except ExportError as exc:
