@@ -20,8 +20,8 @@ const euros = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR
 // Spanish formatting leaves four-digit numbers ungrouped; group them so counts compare at a glance.
 const integer = new Intl.NumberFormat('es-ES', { useGrouping: 'always' } as unknown as Intl.NumberFormatOptions)
 const matchLabels: Record<RetentionMatch, { label: string; tone: string; title: string }> = {
-  exact: { label: 'Ficha única', tone: 'bg-success-bg text-success-ink', title: 'El nombre coincide con una sola ficha de cliente' },
-  ambiguous: { label: 'Varias fichas', tone: 'bg-warning-bg text-warning-ink', title: 'Varias fichas de cliente tienen este nombre: confirma a quién contactar' },
+  exact: { label: 'Ficha única', tone: 'bg-success-bg text-success-ink', title: 'El nombre corresponde a un solo cliente' },
+  ambiguous: { label: 'Varias fichas', tone: 'bg-warning-bg text-warning-ink', title: 'Varios clientes distintos tienen este nombre: confirma a quién contactar' },
   none: { label: 'Sin ficha', tone: 'bg-muted text-muted-foreground', title: 'Ninguna ficha de cliente tiene exactamente este nombre' },
 }
 type Contact = 'any' | 'email' | 'phone' | 'opt_in'
@@ -280,7 +280,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
             <span className="min-w-0 text-sm"><span className="text-muted-foreground xl:hidden">Última estancia: </span>{shortDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.property_name || undefined}>{item.property_name || '—'} · {item.last_locator}</small></span>
             <span className="text-sm"><span className="text-muted-foreground xl:hidden">Canal: </span>{item.channel || '—'}</span>
             <span className="grid min-w-0 gap-1 text-sm">
-              <span><Badge className={match.tone} title={match.title}>{match.label}{item.match === 'ambiguous' ? ` (${item.candidates})` : ''}</Badge>{item.email_opt_in && <Badge className="ml-1 bg-info-bg text-info-ink">Campañas</Badge>}</span>
+              <span><Badge className={match.tone} title={match.title}>{match.label}{item.match === 'ambiguous' ? ` (${item.candidates})` : ''}</Badge>{item.match === 'exact' && item.records > 1 && <Badge className="ml-1 bg-muted text-muted-foreground" title="Fichas duplicadas del mismo cliente en Avantio, unidas por DNI o por teléfono y nombre">{item.records} fichas unidas</Badge>}{item.email_opt_in && <Badge className="ml-1 bg-info-bg text-info-ink">Campañas</Badge>}</span>
               {linked && <span className="truncate text-muted-foreground" title={item.email || undefined}>{item.email || item.phone || 'Sin email ni teléfono'}</span>}
             </span>
           </>
@@ -315,7 +315,8 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 {linked && <Button type="button" variant="outline" size="sm" onClick={() => openCustomer(item)}>Abrir ficha del cliente</Button>}
-                {item.match === 'ambiguous' && <p className="text-xs text-muted-foreground">Hay {item.candidates} fichas de cliente con este nombre: búscala en el Directorio antes de contactar.</p>}
+                {item.match === 'exact' && item.records > 1 && <p className="text-xs text-muted-foreground">Este cliente tiene {item.records} fichas en Avantio con el mismo DNI o el mismo teléfono y nombre. Se muestran los datos de contacto de la más completa.</p>}
+                {item.match === 'ambiguous' && <p className="text-xs text-muted-foreground">Hay {item.candidates} clientes distintos con este nombre ({item.records} fichas): búscalo en el Directorio antes de contactar.</p>}
                 {item.match === 'none' && <p className="text-xs text-muted-foreground">Ninguna ficha de cliente tiene exactamente este nombre.</p>}
               </div>
             </div>}
@@ -326,7 +327,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
         <p className="text-sm text-muted-foreground" aria-live="polite">Resultados {data.items.length.toLocaleString('es-ES')} de {data.total.toLocaleString('es-ES')}</p>
         {data.items.length < data.total && <Button type="button" variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? 'Cargando…' : 'Mostrar más'}</Button>}
       </div>
-      <p className="text-xs leading-5 text-muted-foreground">El listado de reservas de Avantio no incluye el Id de cliente, así que las estancias se agrupan por nombre del huésped y se enlazan con la ficha que tiene exactamente ese nombre. Revisa las marcadas como «Varias fichas» o «Sin ficha» antes de contactar. La exportación queda registrada.</p>
+      <p className="text-xs leading-5 text-muted-foreground">El listado de reservas de Avantio no incluye el Id de cliente, así que las estancias se agrupan por nombre del huésped y se enlazan con la ficha que tiene exactamente ese nombre. Las fichas duplicadas del mismo cliente se unen cuando comparten DNI, o teléfono y nombre (por ejemplo, la ficha de Booking con el nombre abreviado). Revisa las marcadas como «Varias fichas» o «Sin ficha» antes de contactar. La exportación queda registrada.</p>
     </>}
 
     {selected && <CustomerPanel summary={selected} onClose={closePanel} />}

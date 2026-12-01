@@ -24,7 +24,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.customers import fold
+from app.customers import fold, is_ota_email
 from app.models import Customer, MailingCampaign, MailingRecipient, MailingSuppression
 from app.retention import retention_view
 
@@ -47,11 +47,6 @@ LANGUAGE_ALIASES = {
 }
 _ALIAS = {alias: code for code, aliases in LANGUAGE_ALIASES.items() for alias in aliases}
 
-# Booking, Airbnb, Expedia... give the guest a relay address: it is not a marketing contact.
-OTA_DOMAINS = (
-    "booking.com", "airbnb.com", "airbnb.es", "expedia.com", "expediapartnercentral.com",
-    "hotelbeds.com", "vrbo.com", "homeaway.com", "holidu.com", "tripadvisor.com",
-)
 EXCLUSION_REASONS = {
     "no_match": "Sin ficha de cliente",
     "ambiguous": "Varias fichas con ese nombre",
@@ -338,11 +333,6 @@ def default_offer(target_year: int) -> dict:
 def default_name(filters: dict) -> str:
     target = filters.get("target_year") or date.today().year
     return f"Recuperación {target}"
-
-
-def is_ota_email(email: str) -> bool:
-    domain = email.rsplit("@", 1)[-1].lower()
-    return any(domain == item or domain.endswith(f".{item}") for item in OTA_DOMAINS)
 
 
 def view_filters(filters: dict) -> dict:
