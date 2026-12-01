@@ -7,6 +7,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -93,7 +94,7 @@ function ReservationFacts({ reservation }: { reservation: IssueReservation }) {
 function AvantioComments({ text, compact = false }: { text: string | null; compact?: boolean }) {
   if (!text) return null
   return <details className={`rounded-md bg-muted/60 text-xs ${compact ? 'mt-1 px-2 py-1' : 'px-3 py-2'}`}>
-    <summary className="cursor-pointer font-medium text-muted-foreground">Comentarios en Avantio</summary>
+    <summary onClick={keepDetailsOnSelection} className="select-text cursor-pointer font-medium text-muted-foreground">Comentarios en Avantio</summary>
     <p className="mt-1 whitespace-pre-line break-words leading-5">{text}</p>
   </details>
 }

@@ -5,6 +5,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table'
@@ -364,7 +365,7 @@ export function TariffProjections({ admin, groups, refreshVersion }: { admin: bo
 
     <div className="grid min-w-0 gap-4">
       <details open className="group rounded-lg border border-border bg-card">
-        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <summary onClick={keepDetailsOnSelection} className="select-text flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
           <span><span className="text-xs font-semibold uppercase tracking-wide text-primary">Proyecciones guardadas</span> <span className="text-muted-foreground">· {projections.length}{selected ? ` · abierta: ${selected.name}` : ''}</span></span>
           <ChevronDown size={16} aria-hidden="true" className="text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
         </summary>

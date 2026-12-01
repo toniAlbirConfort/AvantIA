@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react'
+import { DisclosureRow } from './components/ui/disclosure'
 import { emailDocument } from './EmailPreviewDialog'
 import type { Message } from './types'
 
@@ -83,7 +84,7 @@ function ThreadMessage({ message, expanded, onToggle, fallbackSender, fallbackSu
   const preview = plain.replace(/\s+/g, ' ').trim().slice(0, 160)
 
   return <article className={`overflow-hidden rounded-lg border bg-card ${expanded ? 'border-border shadow-sm' : 'border-transparent hover:border-border'}`}>
-    <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+    <DisclosureRow className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-accent/50" open={expanded} onToggle={onToggle} label={`${expanded ? 'Contraer' : 'Expandir'} mensaje de ${from.name}`} toggleClassName="mt-1" toggle={expanded ? <ChevronUp aria-hidden="true" className="size-4 text-muted-foreground" /> : <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground" />}>
       <span aria-hidden="true" className={`grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold ${outbound ? 'bg-brand-orange text-white' : 'bg-brand-blue-light text-brand-blue-ink'}`}>{initials(from.name)}</span>
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -97,8 +98,7 @@ function ThreadMessage({ message, expanded, onToggle, fallbackSender, fallbackSu
             </span>
           : <span className="mt-0.5 block truncate text-sm text-muted-foreground">{preview || '(sin texto)'}</span>}
       </span>
-      {expanded ? <ChevronUp aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" /> : <ChevronDown aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />}
-    </button>
+    </DisclosureRow>
     {expanded && <div className="border-t border-border">
       {(message.subject || fallbackSubject) && <p className="m-0 border-b border-border px-4 py-2 text-sm font-medium">{message.subject || fallbackSubject}</p>}
       {message.html_body
