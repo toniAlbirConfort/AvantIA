@@ -3,15 +3,21 @@
 Reservation snapshots carry only the guest name (the occupant, or the customer when
 the occupant is blank), not the Avantio customer id. Guests are therefore grouped by
 their accent and case insensitive name, and each group is linked to the customer
-directory by exact name. The link quality travels with every row so nobody contacts
-the wrong person: ``exact`` (one customer), ``ambiguous`` (several) or ``none``.
+directory by exact name. Records of the same person are then joined: same DNI/ID, or
+same phone with one name contained in the other (Avantio often holds a direct record
+and a Booking one for the same guest). The link quality travels with every row so
+nobody contacts the wrong person: ``exact`` (one person, perhaps several records),
+``ambiguous`` (several people) or ``none``.
 """
 
 from __future__ import annotations
 
 import csv
 import io
+import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import date
 from decimal import Decimal
 
@@ -19,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, channel_of
-from app.customers import fold
+from app.customers import fold, is_ota_email
 from app.models import Customer, PropertySnapshot
 from app.planning import consolidated_reservations, latest_source_batch
 
@@ -31,35 +37,144 @@ CONTACT_FILTERS = ("any", "email", "phone", "opt_in")
 MAX_BASE_YEARS = 12
 
 
-def _customer_index(db: Session) -> dict[str, list[dict]]:
+def _document_key(value: str | None) -> str | None:
+    key = re.sub(r"[^0-9A-Z]", "", (value or "").upper())
+    return key if len(key) >= 5 else None
+
+
+def _phone_key(value: str | None) -> str | None:
+    """Digits only, without the 00 or +34 prefix, so 600123456 and +34 600 12 34 56 match."""
+    digits = re.sub(r"\D", "", value or "")
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if digits.startswith("34") and len(digits) == 11:
+        digits = digits[2:]
+    return digits if len(digits) >= 9 else None
+
+
+def _name_words(value: str | None) -> frozenset[str]:
+    return frozenset(re.findall(r"\w+", fold(value or "")))
+
+
+@dataclass
+class _CustomerIndex:
+    by_name: dict[str, list[dict]] = dataclass_field(default_factory=lambda: defaultdict(list))
+    by_document: dict[str, list[dict]] = dataclass_field(default_factory=lambda: defaultdict(list))
+    by_phone: dict[str, list[dict]] = dataclass_field(default_factory=lambda: defaultdict(list))
+
+
+def _customer_index(db: Session) -> _CustomerIndex:
     rows = db.execute(
         select(
             Customer.avantio_id, Customer.display_name, Customer.first_name,
             Customer.last_name, Customer.email, Customer.phone, Customer.phone_alt1,
             Customer.phone_alt2, Customer.language, Customer.country, Customer.email_opt_in,
+            Customer.document_number, Customer.registered_on,
         )
     )
-    index: dict[str, list[dict]] = defaultdict(list)
+    index = _CustomerIndex()
     for row in rows:
+        phones = [row.phone, row.phone_alt1, row.phone_alt2]
         customer = {
             "avantio_id": row.avantio_id,
             "email": row.email,
-            "phone": row.phone or row.phone_alt1 or row.phone_alt2,
+            "phone": next((phone for phone in phones if phone), None),
             "language": row.language,
             "country": row.country,
             "email_opt_in": row.email_opt_in,
+            "document": _document_key(row.document_number),
+            "phones": {key for key in map(_phone_key, phones) if key},
+            "words": _name_words(row.display_name),
+            "registered_on": row.registered_on,
         }
         short = " ".join(part for part in (row.first_name, row.last_name) if part)
         for key in {fold(row.display_name), fold(short)} - {""}:
-            index[key].append(customer)
+            index.by_name[key].append(customer)
+        if customer["document"]:
+            index.by_document[customer["document"]].append(customer)
+        for phone in customer["phones"]:
+            index.by_phone[phone].append(customer)
     return index
 
 
-def _link(index: dict[str, list[dict]], key: str) -> dict:
-    found = {item["avantio_id"]: item for item in index.get(key, [])}
-    if len(found) == 1:
-        return {"match": "exact", "customer": next(iter(found.values())), "candidates": 1}
-    return {"match": "ambiguous" if found else "none", "customer": None, "candidates": len(found)}
+def _same_person(a: dict, b: dict) -> bool:
+    """Same DNI/ID, or a shared phone and one full name contained in the other.
+
+    The name test keeps relatives sharing the home phone apart: "Ana Ruiz Gil"
+    joins "Maria Ana Ruiz Gil", "Juan Ruiz Gil" does not. Two different
+    DNIs are always two people.
+    """
+    if a["document"] and b["document"]:
+        return a["document"] == b["document"]
+    if not a["phones"] & b["phones"]:
+        return False
+    small, large = sorted((a["words"], b["words"]), key=len)
+    return len(small) >= 2 and small <= large
+
+
+def _merge(records: list[dict]) -> dict:
+    """One contact for several records of the same guest, taken from the fullest one."""
+    def score(item: dict) -> tuple:
+        email = item["email"] or ""
+        return (
+            bool(email) and not is_ota_email(email), bool(item["document"]), bool(email),
+            bool(item["phone"]), item["registered_on"] or date.min, item["avantio_id"],
+        )
+
+    ranked = sorted(records, key=score, reverse=True)
+    best = ranked[0]
+    email = best["email"]
+    # Consent belongs to the address: a refusal on any record with that email wins.
+    consents = [
+        item["email_opt_in"] for item in records
+        if email and (item["email"] or "").strip().lower() == email.strip().lower()
+    ]
+    return {
+        "avantio_id": best["avantio_id"],
+        "email": email,
+        "phone": next((item["phone"] for item in ranked if item["phone"]), None),
+        "language": next((item["language"] for item in ranked if item["language"]), None),
+        "country": next((item["country"] for item in ranked if item["country"]), None),
+        "email_opt_in": (
+            False if False in consents else True if True in consents else best["email_opt_in"]
+        ),
+    }
+
+
+def _link(index: _CustomerIndex, key: str) -> dict:
+    """Customers named like the guest, plus records of the same people found by DNI or phone.
+
+    ``candidates`` counts people, ``records`` the customer records behind them.
+    """
+    found = {item["avantio_id"]: item for item in index.by_name.get(key, [])}
+    if not found:
+        return {"match": "none", "customer": None, "candidates": 0, "records": 0}
+    queue = list(found.values())
+    while queue:
+        current = queue.pop()
+        neighbours = list(index.by_document.get(current["document"], []))
+        for phone in current["phones"]:
+            neighbours.extend(index.by_phone.get(phone, []))
+        for other in neighbours:
+            if other["avantio_id"] not in found and _same_person(current, other):
+                found[other["avantio_id"]] = other
+                queue.append(other)
+
+    # Group the records into people (connected components of _same_person).
+    people: list[list[dict]] = []
+    for record in found.values():
+        joined = [person for person in people if any(_same_person(record, item) for item in person)]
+        merged = [record] + [item for person in joined for item in person]
+        people = [person for person in people if person not in joined] + [merged]
+    if len(people) == 1:
+        return {
+            "match": "exact", "customer": _merge(people[0]),
+            "candidates": 1, "records": len(found),
+        }
+    return {
+        "match": "ambiguous", "customer": None,
+        "candidates": len(people), "records": len(found),
+    }
 
 
 def _mode(values: list[str]) -> str | None:
@@ -192,6 +307,7 @@ def retention_view(
             "property_name": property_names.get(main_property, main_property),
             "match": link["match"],
             "candidates": link["candidates"],
+            "records": link["records"],
             "target_bookings": [
                 {
                     "locator": row.locator, "start_date": row.start_date,

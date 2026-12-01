@@ -74,6 +74,18 @@ SUMMARY_FIELDS = (
 )
 
 
+# Booking, Airbnb, Expedia... give the guest a relay address: it is not a marketing contact.
+OTA_DOMAINS = (
+    "booking.com", "airbnb.com", "airbnb.es", "expedia.com", "expediapartnercentral.com",
+    "hotelbeds.com", "vrbo.com", "homeaway.com", "holidu.com", "tripadvisor.com",
+)
+
+
+def is_ota_email(email: str) -> bool:
+    domain = email.rsplit("@", 1)[-1].lower()
+    return any(domain == item or domain.endswith(f".{item}") for item in OTA_DOMAINS)
+
+
 def fold(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value.casefold())
     return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())

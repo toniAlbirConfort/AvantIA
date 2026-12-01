@@ -210,3 +210,55 @@ def test_month_range(data):
     assert [booking["locator"] for booking in mar["target_bookings"]] == ["MAR-2026"]
     assert result["months"] == [9, 9]
     assert "mar sol" not in keys()  # for the whole year she is already back
+
+
+def test_joins_records_of_the_same_guest(db):
+    db.add(ImportBatch(dataset="customers", source="upload", filename="c.csv",
+                       checksum="cust", status="valid"))
+    db.flush()
+    # The same guest three times: twice by hand (same DNI) and once from Booking, whose
+    # record shares the phone, written differently, and a shorter form of the name.
+    add_customer(db, "10", "MARIA TERESA", "PRUEBA LOPEZ", document_number="12345678Z",
+                 email="teresa@example.test", phone="600123456", email_opt_in=True)
+    add_customer(db, "11", "Maria Teresa", "Prueba Lopez", document_number="12345678-z",
+                 email="teresa@example.test", phone="+34 600123456")
+    add_customer(db, "12", "Teresa", "Prueba Lopez", email="t.000001@guest.booking.com",
+                 phone="+34 600 12 34 56", email_opt_in=False)
+    # A relative on the same home phone is someone else.
+    add_customer(db, "13", "Juan", "Prueba Lopez", phone="0034600123456")
+    # Same name and phone, different DNI: two people.
+    add_customer(db, "20", "Mar", "Sol", document_number="11111111A", phone="600111222")
+    add_customer(db, "21", "Mar", "Sol", document_number="22222222B", phone="600111222")
+    stays(
+        db,
+        ("Maria Teresa Prueba Lopez", date(2025, 8, 20), "paid", "Albir Confort"),
+        ("Juan Prueba Lopez", date(2025, 7, 1), "paid", "Albir Confort"),
+        ("Mar Sol", date(2025, 7, 1), "paid", "Albir Confort"),
+    )
+
+    by_name = {item["key"]: item for item in retention_view(db, target_year=TARGET)["items"]}
+    teresa = by_name["maria teresa prueba lopez"]
+    assert (teresa["match"], teresa["candidates"], teresa["records"]) == ("exact", 1, 3)
+    # Contact from the fullest record (newest on a tie), not the Booking relay address.
+    assert teresa["email"] == "teresa@example.test" and teresa["avantio_id"] == "11"
+    assert teresa["email_opt_in"] is True
+
+    juan = by_name["juan prueba lopez"]
+    assert (juan["match"], juan["records"], juan["avantio_id"]) == ("exact", 1, "13")
+
+    mar = by_name["mar sol"]
+    assert (mar["match"], mar["candidates"], mar["records"]) == ("ambiguous", 2, 2)
+
+
+def test_refused_consent_wins_for_the_same_email(db):
+    db.add(ImportBatch(dataset="customers", source="upload", filename="c.csv",
+                       checksum="cust", status="valid"))
+    db.flush()
+    add_customer(db, "1", "Ana", "García", document_number="X1234567L",
+                 email="ana@example.test", email_opt_in=True)
+    add_customer(db, "2", "Ana", "García", document_number="X1234567L",
+                 email="ANA@example.test", email_opt_in=False)
+    stays(db, ("Ana García", date(2025, 7, 1), "paid", "Albir Confort"))
+    ana = retention_view(db, target_year=TARGET)["items"][0]
+    assert ana["match"] == "exact" and ana["records"] == 2
+    assert ana["email_opt_in"] is False

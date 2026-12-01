@@ -211,6 +211,7 @@ export type RetentionGuest = {
   key: string; display_name: string; years: number[]; stays: number; nights: number; total: string
   last_stay_start: string; last_stay_end: string; last_locator: string; channel: string | null
   property_id: string | null; property_name: string | null; match: RetentionMatch; candidates: number
+  records: number
   avantio_id: string | null; email: string | null; phone: string | null; language: string | null
   country: string | null; email_opt_in: boolean | null
   history: RetentionStay[]
