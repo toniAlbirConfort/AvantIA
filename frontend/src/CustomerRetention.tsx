@@ -202,7 +202,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
           <div className="flex flex-wrap gap-2">{yearOptions.map(year => {
             const allowed = year < targetYear
             const pressed = allowed && baseYears.includes(year)
-            return <Button key={year} type="button" variant={pressed ? 'secondary' : 'outline'} aria-pressed={pressed} disabled={!allowed} title={allowed ? undefined : `Tiene que ser anterior a ${targetYear}`} className="h-auto min-w-20 flex-col gap-0 px-3 py-1.5" onClick={() => toggleYear(year)}>
+            return <Button key={year} type="button" variant={pressed ? 'secondary' : 'outline'} aria-pressed={pressed} disabled={!allowed} title={allowed ? undefined : `Tiene que ser anterior a ${targetYear}`} className={`h-auto min-w-20 flex-col gap-0 px-3 py-1.5 ${pressed ? 'border-brand-orange/50 bg-brand-orange/15 text-brand-orange-ink hover:bg-brand-orange/25' : ''}`} onClick={() => toggleYear(year)}>
               <span className="text-sm font-semibold">{year}</span>
               <small className={`text-[0.68rem] font-normal ${counts.get(year) ? 'text-muted-foreground' : 'text-muted-foreground/70'}`}>{countLabel(year)}</small>
             </Button>
