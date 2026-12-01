@@ -307,7 +307,9 @@ def _watch_avantio_sync(db: Session, at: datetime) -> None:
             "/integrations",
             at=at,
         )
-    else:
+    elif state.status != "running":
+        # Every retry passes through «running»: clearing then would close the notice and open
+        # a new one on the next failure, losing who read it and when the episode began.
         clear_condition(db, failed_key, at)
     hours = state.interval_hours or get_settings().avantio_sync_interval_hours
     last_success = _aware(state.last_success_at) if state.last_success_at else None
@@ -852,6 +854,67 @@ def purge_old(db: Session, at: datetime) -> int:
     return len(ids)
 
 
+# Critical notices that nobody may miss: in-app notices went unread for days while the
+# Avantio session was expired, so these are also emailed to the team once per episode.
+EMAILED_KINDS = frozenset({"avantio.sync_failed"})
+EMAIL_MODES = frozenset({"off", "shadow", "send"})
+
+
+def _email_text(item: Notification) -> str:
+    zone = ZoneInfo(get_settings().auto_reply_timezone)
+    since = _aware(item.created_at).astimezone(zone).strftime("%d/%m/%Y %H:%M")
+    lines = [item.title, "", item.body or "", "", f"Abierto desde el {since}."]
+    if item.link:
+        lines.append(get_settings().public_base_url.rstrip("/") + item.link)
+    lines += ["", "Aviso automático de AvantIA. Solo se envía una vez por incidencia."]
+    return "\n".join(lines)
+
+
+def escalate_by_email(db: Session, at: datetime) -> int:
+    """Email the team about critical notices open longer than the configured delay.
+
+    In shadow mode the email is only recorded in the audit log. Each episode is escalated
+    once: ``emailed_at`` is set even when sending fails, so a broken SMTP does not retry on
+    every tick; the failure stays in the audit log and the notice itself remains in the app.
+    """
+    from app.integrations import smtp_send_internal_alert
+
+    settings = get_settings()
+    mode = settings.notification_email_mode.strip().lower()
+    if mode not in EMAIL_MODES:
+        logger.warning("NOTIFICATION_EMAIL_MODE no válido: %s", mode)
+        return 0
+    if mode == "off":
+        return 0
+    cutoff = at - timedelta(minutes=max(settings.notification_email_after_minutes, 0))
+    items = db.scalars(
+        select(Notification).where(
+            Notification.kind.in_(EMAILED_KINDS),
+            Notification.resolved_at.is_(None),
+            Notification.emailed_at.is_(None),
+            Notification.created_at <= cutoff,
+        )
+    ).all()
+    for item in items:
+        detail = {"notification_id": item.id, "kind": item.kind, "mode": mode}
+        action = "notification.email_shadow"
+        if mode == "send":
+            try:
+                smtp_send_internal_alert(
+                    to=settings.notification_email_to,
+                    subject=f"AvantIA · {item.title}",
+                    text=_email_text(item),
+                )
+                action = "notification.emailed"
+            except Exception as exc:
+                logger.exception("Could not email notification %s", item.id)
+                action = "notification.email_failed"
+                detail["error"] = _clip(f"{type(exc).__name__}: {exc}", 200)
+        item.emailed_at = at
+        db.add(AuditEvent(action=action, detail=detail, created_at=at))
+    return len(items)
+
+
 def scan(db: Session, current_time: datetime | None = None) -> None:
     """Re-evaluate every condition; one failing watcher does not block the others."""
     at = _aware(current_time or now())
@@ -862,6 +925,12 @@ def scan(db: Session, current_time: datetime | None = None) -> None:
         except Exception:
             db.rollback()
             logger.exception("Notification watcher %s failed", watcher.__name__)
+    try:
+        escalate_by_email(db, at)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Notification email escalation failed")
     try:
         purge_old(db, at)
         db.commit()

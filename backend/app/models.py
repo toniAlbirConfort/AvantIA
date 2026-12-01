@@ -571,6 +571,8 @@ class Notification(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismissed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # When the episode was escalated by email (or recorded in shadow mode); once per episode.
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class NotificationRead(Base):

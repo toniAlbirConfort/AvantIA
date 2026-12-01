@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import notifications
 from app.auth import hasher
@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.main import app
 from app.models import (
+    AuditEvent,
     BookingTask,
     Conversation,
     ImportBatch,
@@ -388,3 +389,121 @@ def test_api_lists_reads_and_dismisses(client, db):
     assert dismissed.json()["status"] == "dismissed"
     history = test_client.get("/api/notifications?status=all", headers=admin).json()["items"]
     assert {item["status"] for item in history} == {"open", "dismissed"}
+
+
+def test_avantio_retry_in_progress_keeps_the_failure_notice(db):
+    state = ReservationSyncState(
+        key="avantio_reservations", status="failed", last_error="La sesión ha caducado"
+    )
+    db.add(state)
+    db.commit()
+    notifications.scan(db, NOW)
+    first = active(db, "avantio.sync_failed")
+
+    state.status = "running"
+    db.commit()
+    notifications.scan(db, NOW + timedelta(minutes=15))
+    assert active(db, "avantio.sync_failed").id == first.id
+
+    state.status = "failed"
+    db.commit()
+    notifications.scan(db, NOW + timedelta(minutes=16))
+    assert active(db, "avantio.sync_failed").id == first.id
+    assert db.scalar(select(func.count(Notification.id))) == 1
+
+    state.status = "succeeded"
+    db.commit()
+    notifications.scan(db, NOW + timedelta(minutes=30))
+    assert active(db, "avantio.sync_failed") is None
+
+
+def _failed_sync_notice(db, at):
+    db.add(
+        ReservationSyncState(
+            key="avantio_reservations", status="failed", last_error="La sesión ha caducado"
+        )
+    )
+    db.commit()
+    notifications.scan(db, at)
+    return active(db, "avantio.sync_failed")
+
+
+def _audit_actions(db):
+    return [item.action for item in db.scalars(select(AuditEvent).order_by(AuditEvent.id))]
+
+
+def test_email_escalation_is_off_by_default(db):
+    notice = _failed_sync_notice(db, NOW)
+    notifications.scan(db, NOW + timedelta(hours=5))
+    assert notice.emailed_at is None
+    assert _audit_actions(db) == []
+
+
+def test_email_escalation_in_shadow_is_audited_once_after_the_delay(db, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "notification_email_mode", "shadow")
+    monkeypatch.setattr(settings, "notification_email_after_minutes", 120)
+    sent = []
+    monkeypatch.setattr(
+        "app.integrations.smtp_send_internal_alert", lambda **kwargs: sent.append(kwargs)
+    )
+    notice = _failed_sync_notice(db, NOW)
+
+    notifications.scan(db, NOW + timedelta(minutes=119))
+    assert notice.emailed_at is None
+
+    notifications.scan(db, NOW + timedelta(minutes=121))
+    notifications.scan(db, NOW + timedelta(minutes=180))
+    assert notice.emailed_at is not None
+    assert _audit_actions(db) == ["notification.email_shadow"]
+    assert sent == []
+
+
+def test_email_escalation_sends_once_per_episode(db, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "notification_email_mode", "send")
+    monkeypatch.setattr(settings, "notification_email_to", "admin@albirconfort.es")
+    monkeypatch.setattr(settings, "public_base_url", "https://avantia.example.test")
+    sent = []
+    monkeypatch.setattr(
+        "app.integrations.smtp_send_internal_alert", lambda **kwargs: sent.append(kwargs)
+    )
+    _failed_sync_notice(db, NOW)
+    notifications.scan(db, NOW + timedelta(hours=3))
+    notifications.scan(db, NOW + timedelta(hours=4))
+
+    assert len(sent) == 1
+    assert sent[0]["to"] == "admin@albirconfort.es"
+    assert sent[0]["subject"] == "AvantIA · Falló la descarga de reservas de Avantio"
+    assert "La sesión ha caducado" in sent[0]["text"]
+    assert "https://avantia.example.test/integrations" in sent[0]["text"]
+    assert _audit_actions(db) == ["notification.emailed"]
+
+
+def test_email_escalation_records_a_failed_send_without_retrying(db, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "notification_email_mode", "send")
+    calls = []
+
+    def fail(**kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("SMTP no configurado")
+
+    monkeypatch.setattr("app.integrations.smtp_send_internal_alert", fail)
+    _failed_sync_notice(db, NOW)
+    notifications.scan(db, NOW + timedelta(hours=3))
+    notifications.scan(db, NOW + timedelta(hours=4))
+
+    assert len(calls) == 1
+    assert _audit_actions(db) == ["notification.email_failed"]
+
+
+def test_internal_alert_only_accepts_internal_addresses(monkeypatch):
+    from app.integrations import internal_addresses
+
+    assert internal_addresses("a@albirconfort.es, b@albirconfort.com") == [
+        "a@albirconfort.es",
+        "b@albirconfort.com",
+    ]
+    with pytest.raises(RuntimeError):
+        internal_addresses("a@albirconfort.es, cliente@example.com")

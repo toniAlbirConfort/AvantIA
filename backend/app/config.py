@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     overdue_minutes: int = 15
     notification_imap_stale_minutes: int = 30
     notification_retention_days: int = 90
+    # Email to the team when a critical notice stays open: off, shadow (only audited) or send.
+    notification_email_mode: str = "off"
+    # Comma-separated internal addresses (only INTERNAL_SENDER_DOMAINS are accepted).
+    notification_email_to: str = ""
+    notification_email_after_minutes: int = 120
     worker_poll_seconds: int = 5
     csv_watch_dir: str = "/data/imports"
     csv_column_map: str = ""

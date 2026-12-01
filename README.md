@@ -112,6 +112,19 @@ Start-ScheduledTask -TaskName 'AvantIA Avantio Reservation Sync'
 
 La sincronización se repite cada `AVANTIO_SYNC_INTERVAL_HOURS` horas (seis por defecto); el proceso vuelve a leer el valor del `.env` cada 30 segundos y publica el intervalo activo en Integraciones, así que cambiarlo no requiere reinstalar la tarea. Si falla Avantio, Chrome o la validación, el estado aparece en **Integraciones** y se reintenta en 15 minutos. La última instantánea válida se conserva. El historial identifica los lotes como `avantio_chrome`. El registro local, sin URL ni contenido del CSV, está en `%LOCALAPPDATA%\AvantIA\avantio-sync.log`.
 
+### Inicio de sesión automático
+
+Si la sesión de Avantio caduca, el exportador puede volver a iniciarla en el mismo Chrome dedicado, el que Avantio ya acepta. Para activarlo, en la sesión interactiva de la cuenta que ejecuta la tarea:
+
+```powershell
+Set-Location "C:\PROYECTOS ANTIGRAVITY\AvantIA"
+.\scripts\set-avantio-credential.ps1
+```
+
+El script pide el usuario y `cmdkey` pide la contraseña sin mostrarla. La credencial se guarda como `AvantIA/Avantio` en el Administrador de credenciales de Windows de esa cuenta; nunca en `.env`, Git, Docker ni el registro. Conviene que sea un usuario de Avantio propio de la integración, para distinguir sus accesos. `-Remove` la borra y desactiva el inicio automático.
+
+Al encontrar el formulario de acceso, el exportador rellena usuario y contraseña, envía el formulario y comprueba que, al recargar, el formulario ya no aparece. El registro anota «Sesión de Avantio renovada automáticamente». Solo hay **un intento por caducidad**: antes de enviar se crea `%LOCALAPPDATA%\AvantIAvantio-autologin.txt`, y si Avantio rechaza la contraseña, pide un código de verificación o el intento se interrumpe, el archivo se queda y no se vuelve a intentar hasta que una persona inicia sesión y una exportación termina bien (o se vuelve a guardar la credencial). El código de verificación nunca se intenta obtener: lo introduce una persona. En esos casos el aviso «Falló la descarga de reservas de Avantio» explica el motivo.
+
 Para detener la automatización, ejecuta `Unregister-ScheduledTask -TaskName 'AvantIA Avantio Reservation Sync'`. Chrome y el perfil están ligados a la sesión interactiva de esa cuenta; si se cierra sesión en Windows, la sincronización se reanudará al volver a iniciar sesión.
 
 El catálogo une `Código` con `id alojamiento`; las reservas usan `Localizador` como clave. La base de datos conserva campos operativos mínimos, hashes, lote y fila del CSV que aportó cada registro, incidencias y cambios entre versiones consolidadas. No guarda los CSV originales, contactos, documentos, fechas de nacimiento, nombres de propietarios ni comentarios libres. El planning integra automáticamente las exportaciones válidas por localizador y muestra estancias bloqueantes, peticiones y cancelaciones únicamente para apartamentos y villas activos. Al abrir una reserva se muestra su información operativa en un panel lateral; la trazabilidad de lote y fila permanece en base de datos y no se presenta en la interfaz. Las reservas confirmadas, pagadas, prerreservas, «No Disponible» y «De Propietario» bloquean `[entrada, salida)`. La ausencia de un localizador en una exportación parcial no se interpreta como cancelación: solo un estado explícito puede liberarlo. Los lotes y sus diferencias siguen disponibles en el historial de auditoría.
@@ -209,7 +222,7 @@ API: `GET|POST /api/campaigns`, `GET|PATCH|DELETE /api/campaigns/{id}`, `POST /a
 
 La vista **Avisos** (`/notifications`) reúne lo que está pasando en AvantIA y lo que necesita atención. El contador de la barra lateral y la campana del móvil muestran los avisos sin leer de cada usuario, y se resaltan si hay alguno crítico. Cada aviso tiene una gravedad (crítico, requiere acción o informativo), un enlace a la vista donde se resuelve y las acciones «Marcar leído» y «Descartar». Los avisos de sistema solo los ven los administradores, y los personales («Para ti») solo la persona a la que van dirigidos. En «Preferencias», cada usuario puede silenciar tipos de aviso: siguen en la lista con la etiqueta «Silenciado», pero no suman al contador. Los críticos no se pueden silenciar.
 
-El worker reevalúa las condiciones cada 30 segundos. Los avisos se resuelven solos cuando desaparece la causa, y uno descartado no vuelve hasta que la causa se resuelve. Los avisos cerrados se borran pasados `NOTIFICATION_RETENTION_DAYS` días (90 por defecto). Por ahora no se envían fuera de la app.
+El worker reevalúa las condiciones cada 30 segundos. Los avisos se resuelven solos cuando desaparece la causa, y uno descartado no vuelve hasta que la causa se resuelve. Los avisos cerrados se borran pasados `NOTIFICATION_RETENTION_DAYS` días (90 por defecto). Los avisos críticos de la lista `EMAILED_KINDS` (por ahora, «Falló la descarga de reservas de Avantio») se envían además por correo a `NOTIFICATION_EMAIL_TO` cuando siguen abiertos más de `NOTIFICATION_EMAIL_AFTER_MINUTES` minutos (120 por defecto), una sola vez por incidencia. `NOTIFICATION_EMAIL_MODE` es `off` por defecto; en `shadow` solo se anota en la auditoría (`notification.email_shadow`) y en `send` se envía (`notification.emailed`, o `notification.email_failed` si falla, sin reintentos). Solo admite direcciones de `INTERNAL_SENDER_DOMAINS`: es, junto con el acuse fuera de horario, el único envío que permite el modo de solo lectura, porque nunca llega a clientes. Un reintento de la sincronización en curso no cierra el aviso de fallo, así que conserva la fecha de inicio y quién lo leyó. Tras cambiar el modo, recrea `worker`.
 
 | Aviso | Gravedad | Para | Se resuelve cuando |
 | --- | --- | --- | --- |
