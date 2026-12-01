@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $envPath = Join-Path $repoRoot '.env'
@@ -15,6 +15,23 @@ $lastReportedInterval = 0
 $lastIntervalReportAttempt = [DateTimeOffset]::MinValue
 
 Set-Location -LiteralPath $repoRoot
+
+# PowerShell decodes the output of Python and Docker with the console code page (OEM 850 on
+# this server), while Python writes to a pipe in the ANSI code page and Docker in UTF-8: the
+# accents of the error messages arrived corrupted to the application («sesi¾n»). Use UTF-8 at
+# both ends; if the hidden task has no console to reconfigure, make Python follow the console.
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+try {
+    [Console]::OutputEncoding = $utf8
+} catch {
+}
+$OutputEncoding = $utf8
+$env:PYTHONIOENCODING = if ([Console]::OutputEncoding.CodePage -eq 65001) {
+    'utf-8'
+} else {
+    'cp' + [Console]::OutputEncoding.CodePage
+}
+
 $env:AVANTIO_IMPORT_DIR = $importPath
 $env:PYTHONPATH = Join-Path $repoRoot 'backend'
 

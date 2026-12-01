@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $debugPort = 9222
 $profilePath = Join-Path $env:LOCALAPPDATA 'AvantIA\AvantioChromeProfile'
