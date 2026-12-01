@@ -30,6 +30,7 @@ Aplica esta guía al crear o modificar pantallas y componentes del frontend de A
 - Conserva acciones prioritarias visibles en móvil y adapta columnas y listas según prioridad funcional.
 - Usa elementos semánticos, etiquetas de formulario, botones reales, foco visible y contraste legible.
 - Conserva cuerpos de datos largos, tablas y planning navegables sin cortar información.
+- El texto de los datos debe poder seleccionarse y copiarse con el ratón, también en las cabeceras de los desplegables. Para una fila desplegable usa `DisclosureRow` (`frontend/src/components/ui/disclosure.tsx`), no un `<button>` que envuelva el contenido: el navegador no permite seleccionar texto dentro de un botón. En `<details>`, añade al `<summary>` la clase `select-text` y `onClick={keepDetailsOnSelection}`. Los paneles modales se cierran al pulsar el fondo con `useBackdropClose`, para que soltar una selección fuera del panel no lo cierre.
 
 ## Revisión antes de entregar
 

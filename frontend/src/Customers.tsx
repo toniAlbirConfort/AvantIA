@@ -7,6 +7,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { DisclosureRow, keepDetailsOnSelection, useBackdropClose } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Skeleton } from './components/ui/skeleton'
 
@@ -55,7 +56,7 @@ function CustomerClass({ value }: { value: string | null }) {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return <details className="group rounded-lg border border-border bg-card">
-    <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <summary onClick={keepDetailsOnSelection} className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 text-sm font-semibold select-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       {title}<ChevronDown size={16} aria-hidden="true" className="text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
     </summary>
     <dl className="border-t border-border px-4">{children}</dl>
@@ -117,8 +118,9 @@ export function CustomerPanel({ summary, onClose }: { summary: CustomerSummary; 
     detail.phone && <ContactLink key="phone" className="text-white hover:text-white/80" href={`tel:${detail.phone.replace(/\s+/g, '')}`}>{detail.phone}</ContactLink>,
     detail.language && <span key="language">{detail.language}</span>,
   ].filter(Boolean)
+  const backdrop = useBackdropClose(onClose)
 
-  return <div className="fixed inset-0 z-50 flex justify-end bg-black/45" onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="fixed inset-0 z-50 flex justify-end bg-black/45" {...backdrop}>
     <section data-slot="customer-dialog" className="flex h-full max-h-[100dvh] w-full max-w-xl flex-col overflow-hidden border-l border-border bg-background shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="customer-detail-title">
       <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-7">
         <h2 className="text-xl font-semibold">Cliente</h2>
@@ -142,11 +144,10 @@ export function CustomerPanel({ summary, onClose }: { summary: CustomerSummary; 
           <div className="mb-1"><p className="text-sm font-semibold">Observaciones</p><p className="mt-1 whitespace-pre-line break-words text-sm text-muted-foreground">{detail.notes || 'Sin observaciones.'}</p></div>
 
           <div className="rounded-lg border border-border bg-card">
-            <button type="button" className="flex min-h-16 w-full items-center gap-3 rounded-lg px-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={showReservations} aria-controls="customer-reservations" onClick={() => setShowReservations(open => !open)}>
+            <DisclosureRow className="flex min-h-16 w-full items-center gap-3 rounded-lg px-4" open={showReservations} onToggle={() => setShowReservations(open => !open)} controls="customer-reservations" label={showReservations ? 'Ocultar reservas' : 'Ver reservas'} toggle={<ChevronRight size={18} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${showReservations ? 'rotate-90' : ''}`} />}>
               <BookOpen size={20} aria-hidden="true" />
               <span className="flex-1"><strong className="block text-sm">Reservas</strong><small className="text-xs text-muted-foreground">{reservations.length} {reservations.length === 1 ? 'reserva' : 'reservas'}</small></span>
-              <ChevronRight size={18} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${showReservations ? 'rotate-90' : ''}`} />
-            </button>
+            </DisclosureRow>
             {showReservations && <div id="customer-reservations" className="border-t border-border px-4 py-3">
               {reservations.length ? <ul className="grid gap-3">{reservations.map(item => <li key={item.locator} className="flex items-center justify-between gap-3">
                 <span className="min-w-0"><span className="block truncate text-sm" title={item.property_name}>{item.property_name} ({item.locator})</span><small className="text-xs text-muted-foreground">{shortDate(item.start_date)} – {shortDate(item.end_date)} ({stayLabel(item)})</small></span>

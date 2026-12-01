@@ -6,6 +6,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { useBackdropClose } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -152,6 +153,8 @@ export function Reservations({ onImport }: { onImport: () => void }) {
   const clearFilters = () => { setStatus(''); setPropertyId(''); setStayFrom(''); setStayTo('') }
   const detailProperty = selected && data?.properties.find(property => property.id === selected.property_id)?.name
 
+  const backdrop = useBackdropClose(() => setSelected(null))
+
   return <div className="grid gap-5">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div>
@@ -232,7 +235,7 @@ export function Reservations({ onImport }: { onImport: () => void }) {
       {data.items.length < data.total && <Button type="button" variant="outline" className="mx-auto min-w-48" onClick={() => void loadMore()} disabled={loadingMore}>{loadingMore ? 'Cargando…' : `Mostrar más (${data.items.length} de ${data.total})`}</Button>}
     </>}
 
-    {selected && <div className="fixed inset-0 z-50 flex justify-end bg-black/45" onClick={event => { if (event.target === event.currentTarget) setSelected(null) }}>
+    {selected && <div className="fixed inset-0 z-50 flex justify-end bg-black/45" {...backdrop}>
       <section data-slot="reservation-dialog" className="flex h-full max-h-[100dvh] w-full max-w-xl flex-col overflow-hidden border-l border-border bg-card shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="reservation-detail-title" aria-describedby="reservation-detail-description">
         <header className="flex items-start justify-between gap-4 border-b border-border p-5 sm:p-7"><div className="min-w-0"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">RESERVA / {statusAppearance[selected.status]?.label.toUpperCase() || selected.status.toUpperCase()}</p><h2 id="reservation-detail-title" className="break-words text-xl font-semibold">{selected.display_name || 'Huésped sin nombre'}</h2><p id="reservation-detail-description" className="mt-1 text-sm text-muted-foreground">Localizador {selected.locator}</p></div><Button type="button" variant="ghost" size="icon" data-slot="reservation-dialog-close" className="shrink-0" onClick={() => setSelected(null)} aria-label="Cerrar detalle"><X aria-hidden="true" /></Button></header>
         <div className="flex-1 overflow-y-auto p-5 sm:p-7">

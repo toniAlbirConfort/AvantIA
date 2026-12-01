@@ -5,6 +5,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table'
 import { BookingPace } from './BookingPace'
@@ -339,7 +340,7 @@ export function TariffLab({ role, refreshVersion }: { role: string; refreshVersi
 
     <Card className="p-0">
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-6 [&::-webkit-details-marker]:hidden">
+        <summary onClick={keepDetailsOnSelection} className="flex cursor-pointer select-text list-none items-center justify-between gap-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-6 [&::-webkit-details-marker]:hidden">
           <span><span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-primary">CALENDARIO OFICIAL</span>
             <span className="block text-base font-semibold">Festivos de {readiness?.scope.locality || 'Albir'}, {readiness?.scope.municipality || "l'Alfàs del Pi"}</span></span>
           <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
@@ -377,7 +378,7 @@ export function TariffLab({ role, refreshVersion }: { role: string; refreshVersi
 
     <Card className="p-0">
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-6 [&::-webkit-details-marker]:hidden">
+        <summary onClick={keepDetailsOnSelection} className="flex cursor-pointer select-text list-none items-center justify-between gap-3 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-6 [&::-webkit-details-marker]:hidden">
           <span><span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-primary">VINCULACIÓN</span>
             <span className="block text-base font-semibold">Alojamientos por grupo SA</span></span>
           <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />

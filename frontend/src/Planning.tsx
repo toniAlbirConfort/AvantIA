@@ -5,6 +5,7 @@ import type { PlanningBar, PlanningData } from './types'
 import { Alert } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection, useBackdropClose } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 
 const DAY_WIDTH = 44
@@ -91,6 +92,8 @@ export function Planning({ initialStart, initialEnd, initialSearch }: { initialS
   const selectedProperty = selected ? data?.properties.find(item => item.id === selected.property_id) : undefined
   const guestCount = selected ? selected.adults + selected.children + selected.infants : 0
   const paidPercent = selected && Number(selected.total) > 0 ? Math.min(100, Math.max(0, Number(selected.paid) / Number(selected.total) * 100)) : 0
+  const backdrop = useBackdropClose(() => setSelected(null))
+
   return <div className="grid gap-4">
     <Card className="flex flex-wrap items-end gap-4 p-4"><label className="grid min-w-40 flex-1 gap-1.5 text-sm font-medium">Desde<Input type="date" value={start} onChange={e => setStart(e.target.value)} /></label><label className="grid min-w-40 flex-1 gap-1.5 text-sm font-medium">Hasta (exclusivo)<Input type="date" value={end} onChange={e => setEnd(e.target.value)} /></label></Card>
     {error && <Alert variant="destructive">{error}</Alert>}
@@ -113,7 +116,7 @@ export function Planning({ initialStart, initialEnd, initialSearch }: { initialS
           })}
         </div>
       </div>
-      {selected && <div className="fixed inset-0 z-50 flex justify-end bg-black/45" onClick={event => { if (event.target === event.currentTarget) setSelected(null) }}>
+      {selected && <div className="fixed inset-0 z-50 flex justify-end bg-black/45" {...backdrop}>
         <section data-slot="planning-dialog" className="flex h-full max-h-[100dvh] w-full max-w-xl flex-col overflow-hidden border-l border-border bg-card shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="planning-detail-title" aria-describedby="planning-detail-description">
           <header className="z-10 flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-5 py-4 sm:px-7">
             <div className="min-w-0"><p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Detalle de reserva</p><h2 id="planning-detail-title" className="truncate text-lg font-semibold sm:text-xl">Reserva {selected.locator}</h2></div>
@@ -152,7 +155,7 @@ export function Planning({ initialStart, initialEnd, initialSearch }: { initialS
               </section>
 
               <details className="group my-5 rounded-md bg-secondary px-4 py-3">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium marker:hidden"><span>Ocupantes ({guestCount})</span><ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" /></summary>
+                <summary onClick={keepDetailsOnSelection} className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium select-text marker:hidden"><span>Ocupantes ({guestCount})</span><ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" /></summary>
                 <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-border pt-3 text-sm"><div><dt className="text-xs text-muted-foreground">Adultos</dt><dd className="mt-0.5 font-medium">{selected.adults}</dd></div><div><dt className="text-xs text-muted-foreground">Niños</dt><dd className="mt-0.5 font-medium">{selected.children}</dd></div><div><dt className="text-xs text-muted-foreground">Bebés</dt><dd className="mt-0.5 font-medium">{selected.infants}</dd></div></dl>
               </details>
 

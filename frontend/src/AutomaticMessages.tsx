@@ -8,6 +8,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -69,7 +70,7 @@ function Section({ icon: Icon, tone, summary, onOpen, children }: { icon: Lucide
   const line = <><Icon size={15} className="mt-0.5 shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1">{summary}</span></>
   if (!children) return <p className={`flex items-start gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs leading-5 ${tone}`}>{line}</p>
   return <details className="group overflow-hidden rounded-lg border border-border bg-background" onToggle={event => { if (event.currentTarget.open) onOpen?.() }}>
-    <summary className={`flex cursor-pointer list-none items-start gap-2 px-3 py-2 text-xs leading-5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden ${tone}`}>
+    <summary onClick={keepDetailsOnSelection} className={`flex cursor-pointer select-text list-none items-start gap-2 px-3 py-2 text-xs leading-5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden ${tone}`}>
       {line}
       <ChevronDown size={15} className="mt-0.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
     </summary>

@@ -6,6 +6,7 @@ import type { Message, RegistrationCheck, RegistrationStaffEmail, RegistrationSt
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -76,7 +77,7 @@ function StaffReplyBlock({ check, onExpand }: { check: RegistrationCheck; onExpa
   }
 
   return <details className="group overflow-hidden rounded-lg border border-border bg-card" onToggle={event => { if (event.currentTarget.open) void load() }}>
-    <summary className="flex cursor-pointer list-none items-start gap-2 px-3 py-2 text-xs leading-5 text-success-ink hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <summary onClick={keepDetailsOnSelection} className="select-text flex cursor-pointer list-none items-start gap-2 px-3 py-2 text-xs leading-5 text-success-ink hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <MailCheck size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1"><strong className="font-semibold">Respondida por el equipo</strong> el {dateTime(reply.sent_at)} · {reply.in_thread ? 'en este hilo' : 'en otro hilo'}{reply.sender && <> · <span className="break-words">{reply.sender}</span></>}{reply.subject && <> · <span className="break-words">{reply.subject}</span></>}</span>
       <ChevronDown size={15} className="mt-0.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />

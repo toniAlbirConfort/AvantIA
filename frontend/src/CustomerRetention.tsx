@@ -8,6 +8,7 @@ import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { DisclosureRow } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -288,11 +289,12 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
           const panelId = `stays-${item.key.replace(/[^a-z0-9]+/g, '-')}`
           const layout = 'grid w-full gap-2 px-5 py-4 text-left xl:grid-cols-[minmax(12rem,2fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)_minmax(7rem,0.8fr)_minmax(12rem,1.6fr)_1.5rem] xl:items-center xl:gap-4'
           return <li key={item.key} className={`overflow-hidden rounded-md border border-border border-l-4 bg-card transition-colors motion-reduce:transition-none ${open ? 'border-l-brand-orange' : 'border-l-border hover:border-l-brand-orange'}`}>
-            <button type="button" className={`${layout} rounded-md hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`} aria-expanded={open} aria-controls={panelId} onClick={() => toggleGuest(item.key)}>
-              {content}
-              <ChevronDown size={18} aria-hidden="true" className={`hidden justify-self-end text-muted-foreground transition-transform motion-reduce:transition-none xl:block ${open ? 'rotate-180' : ''}`} />
+            <DisclosureRow className={`${layout} rounded-md hover:bg-accent`} open={open} onToggle={() => toggleGuest(item.key)} controls={panelId} label={`${open ? 'Ocultar' : 'Ver'} estancias de ${item.display_name}`} toggleClassName="justify-self-start xl:justify-self-end" toggle={<>
+              <ChevronDown size={18} aria-hidden="true" className={`hidden text-muted-foreground transition-transform motion-reduce:transition-none xl:block ${open ? 'rotate-180' : ''}`} />
               <span className="flex items-center gap-1 text-xs font-medium text-primary xl:hidden">{open ? 'Ocultar estancias' : 'Ver estancias'}<ChevronDown size={14} aria-hidden="true" className={open ? 'rotate-180' : ''} /></span>
-            </button>
+            </>}>
+              {content}
+            </DisclosureRow>
             {open && <div id={panelId} className="border-t border-border bg-background/60 px-5 py-4">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Estancias contadas ({item.history.length})</p>
               <div className="overflow-x-auto">
