@@ -258,12 +258,18 @@ export type CampaignLanguage ='es' | 'en' | 'fr' | 'de' | 'nl' | 'nb'
 export type CampaignContentFields = { subject: string; preheader: string; headline: string; body: string; offer: string; cta_label: string }
 export type CampaignContent = Partial<Record<CampaignLanguage, CampaignContentFields>>
 export type CampaignOffer = { code: string; valid_until: string; cta_url: string }
-export type CampaignWindow = { id?: string; start: string; end: string; source: 'manual' | 'suggested'; free_units?: number; units?: number }
+export type CampaignWindow = { id?: string; start: string; end: string; source: 'manual' | 'suggested'; label?: string; free_units?: number; units?: number }
+export type CampaignWindowKind = 'weeks' | 'escapes'
 export type CampaignWindowSuggestion = {
-  start: string; end: string; nights: number; free_units: number; units: number; occupancy: number
+  start: string; end: string; nights: number; kind: 'week' | 'holiday' | 'long_weekend'; label: string
+  free_units: number; units: number; occupancy: number
   last_year_same_date: number; last_year_final: number; suggested: boolean; reasons: string[]
 }
-export type CampaignWindowSuggestions = { target_year: number; as_of: string; arrival_weekday: number; units: number; weeks: CampaignWindowSuggestion[] }
+export type CampaignWindowSuggestions = {
+  target_year: number; as_of: string; kind: CampaignWindowKind; period: { start: string; end: string }
+  arrival_weekday: number; units: number; weeks: CampaignWindowSuggestion[]
+}
+export type CampaignTemplate = 'recovery' | 'escape'
 export type CampaignFilters = {
   target_year: number; base_years: number[]; min_stays: number; channel: string | null
   contact: 'any' | 'email' | 'phone' | 'opt_in'; q: string; month_from: number | null; month_to: number | null
@@ -274,16 +280,17 @@ export type CampaignAudience = {
   languages: { language: string; label: string; count: number; sent_as: string }[]
 }
 export type CampaignSummary = {
-  id: number; name: string; status: string; filters: CampaignFilters; languages: string[]
+  id: number; name: string; status: string; template: CampaignTemplate; filters: CampaignFilters; languages: string[]
   offer: CampaignOffer; included: number; candidates: number; created_by: string | null
   created_at: string; updated_at: string
 }
 export type CampaignDetail = {
-  id: number; name: string; status: string; filters: CampaignFilters; content: CampaignContent
+  id: number; name: string; status: string; template: CampaignTemplate; filters: CampaignFilters; content: CampaignContent
   offer: CampaignOffer; windows: CampaignWindow[]; created_by: string | null; created_at: string; updated_at: string
   audience_built_at: string | null; audience: CampaignAudience; sender: string; test_to: string
   languages: { code: CampaignLanguage; label: string }[]; fallback_language: CampaignLanguage
   variables: { name: string; label: string }[]; defaults: Record<CampaignLanguage, CampaignContentFields>
+  templates: { code: CampaignTemplate; label: string; content: Record<CampaignLanguage, CampaignContentFields> }[]
 }
 export type CampaignRecipient = {
   id: number; display_name: string; first_name: string | null; email: string | null

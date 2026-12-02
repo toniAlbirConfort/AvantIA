@@ -289,6 +289,113 @@ DEFAULT_CONTENT = {
         "cta_label": "Se ledighet",
     },
 }
+# Short-break offer: sold as a new way to come, never as a cut minimum or a price.
+ESCAPE_CONTENT = {
+    "es": {
+        "subject": "Este invierno, Albir también en escapada",
+        "preheader": "Ahora puedes reservar desde 3 noches: un puente, un fin de semana largo "
+                     "o unos días de sol.",
+        "headline": "Un poco de Albir, cuando te apetezca",
+        "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia}. Como ya nos "
+                "conoces, queremos que seas de los primeros en saberlo: este invierno puedes "
+                "volver a Albir en formato escapada, desde 3 noches.\n\n"
+                "Un puente, un fin de semana largo o unos días de sol y paseos junto al mar "
+                "en pleno invierno, sin tener que reservar una semana entera.\n\n"
+                "Te dejamos abajo las fechas que mejor te pueden venir. Si te interesa alguna, "
+                "o prefieres otras, responde a este correo y te atenderemos personalmente.",
+        "offer": "Escapadas desde 3 noches",
+        "cta_label": "Reservar mi escapada",
+    },
+    "en": {
+        "subject": "This winter, Albir comes as a short break too",
+        "preheader": "You can now book from 3 nights: a long weekend or a few days of winter "
+                     "sun.",
+        "headline": "A little Albir, whenever you fancy it",
+        "body": "We loved having you at {alojamiento} in {ultima_estancia}. As you already "
+                "know us, we wanted you to be among the first to hear: this winter you can "
+                "come back to Albir for a short break, from 3 nights.\n\n"
+                "A long weekend or a few days of sunshine and seaside walks in the middle of "
+                "winter, without having to book a whole week.\n\n"
+                "You will find the dates that may suit you best below. If any of them "
+                "interests you, or you would prefer other dates, simply reply to this email "
+                "and we will look after you personally.",
+        "offer": "Short breaks from 3 nights",
+        "cta_label": "Book my short break",
+    },
+    "fr": {
+        "subject": "Cet hiver, Albir aussi en court séjour",
+        "preheader": "Vous pouvez désormais réserver à partir de 3 nuits : un long week-end "
+                     "ou quelques jours de soleil.",
+        "headline": "Un peu d’Albir, quand vous en avez envie",
+        "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia}. "
+                "Comme vous nous connaissez déjà, nous tenions à ce que vous soyez parmi les "
+                "premiers informés : cet hiver, vous pouvez revenir à Albir pour un court "
+                "séjour, à partir de 3 nuits.\n\n"
+                "Un long week-end ou quelques jours de soleil et de promenades au bord de la "
+                "mer en plein hiver, sans devoir réserver une semaine entière.\n\n"
+                "Vous trouverez ci-dessous les dates qui pourraient vous convenir le mieux. "
+                "Si l’une d’elles vous intéresse, ou si vous préférez d’autres dates, "
+                "répondez simplement à cet e-mail : nous nous occuperons de vous "
+                "personnellement.",
+        "offer": "Courts séjours à partir de 3 nuits",
+        "cta_label": "Réserver mon court séjour",
+    },
+    "de": {
+        "subject": "Diesen Winter: Albir auch als Kurzurlaub",
+        "preheader": "Ab sofort buchbar ab 3 Nächten: ein langes Wochenende oder ein paar "
+                     "Tage Wintersonne.",
+        "headline": "Ein bisschen Albir, wann immer Sie möchten",
+        "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
+                "zu haben. Weil Sie uns schon kennen, sollen Sie es als Erste erfahren: "
+                "Diesen Winter können Sie Albir auch als Kurzurlaub genießen, ab 3 "
+                "Nächten.\n\n"
+                "Ein langes Wochenende oder ein paar Tage Sonne und Spaziergänge am Meer "
+                "mitten im Winter, ohne gleich eine ganze Woche buchen zu müssen.\n\n"
+                "Unten finden Sie die Termine, die am besten zu Ihnen passen könnten. Wenn "
+                "Sie einer davon interessiert oder Sie lieber andere Termine möchten, "
+                "antworten Sie einfach auf diese E-Mail. Wir kümmern uns persönlich um Sie.",
+        "offer": "Kurzurlaub ab 3 Nächten",
+        "cta_label": "Kurzurlaub buchen",
+    },
+    "nl": {
+        "subject": "Deze winter kan Albir ook als korte break",
+        "preheader": "U kunt nu boeken vanaf 3 nachten: een lang weekend of een paar dagen "
+                     "winterzon.",
+        "headline": "Een beetje Albir, wanneer het u uitkomt",
+        "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. Omdat "
+                "u ons al kent, willen we dat u het als een van de eersten hoort: deze winter "
+                "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.\n\n"
+                "Een lang weekend of een paar dagen zon en wandelen langs zee midden in de "
+                "winter, zonder meteen een hele week te hoeven boeken.\n\n"
+                "Hieronder vindt u de data die u het best kunnen uitkomen. Spreekt een ervan "
+                "u aan, of heeft u liever andere data? Beantwoord dan gewoon deze e-mail; we "
+                "helpen u graag persoonlijk.",
+        "offer": "Korte breaks vanaf 3 nachten",
+        "cta_label": "Mijn korte break boeken",
+    },
+    "nb": {
+        "subject": "Denne vinteren kan du også ta en kortferie i Albir",
+        "preheader": "Nå kan du bestille fra 3 netter: en langhelg eller noen dager med "
+                     "vintersol.",
+        "headline": "Litt Albir, når det passer deg",
+        "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}. Siden "
+                "du allerede kjenner oss, vil vi at du skal være blant de første som får "
+                "vite det: denne vinteren kan du komme tilbake til Albir på kortferie, fra "
+                "3 netter.\n\n"
+                "En langhelg eller noen dager med sol og turer langs sjøen midt på vinteren, "
+                "uten å måtte bestille en hel uke.\n\n"
+                "Nedenfor finner du datoene som kan passe deg best. Er noen av dem "
+                "interessante, eller vil du heller ha andre datoer? Svar på denne e-posten, "
+                "så hjelper vi deg personlig.",
+        "offer": "Kortferie fra 3 netter",
+        "cta_label": "Bestill kortferien min",
+    },
+}
+TEMPLATES = {
+    "recovery": {"label": "Recuperación", "content": DEFAULT_CONTENT},
+    "escape": {"label": "Escapada", "content": ESCAPE_CONTENT},
+}
+DEFAULT_TEMPLATE = "recovery"
 # Fixed pieces of the free-dates block, per language.
 WINDOW_TEXT = {
     "es": {
@@ -411,9 +518,18 @@ def default_offer() -> dict:
     return {"code": "", "valid_until": "", "cta_url": site_url()}
 
 
-def default_name(filters: dict) -> str:
-    target = filters.get("target_year") or date.today().year
-    return f"Recuperación {target}"
+def season_label(filters: dict) -> str:
+    """The target year, or the season when the months wrap over the new year: 2026-27."""
+    target = int(filters.get("target_year") or date.today().year)
+    month_from, month_to = filters.get("month_from"), filters.get("month_to")
+    if month_from and month_to and month_from > month_to:
+        return f"{target}-{str(target + 1)[-2:]}"
+    return str(target)
+
+
+def default_name(filters: dict, template: str = DEFAULT_TEMPLATE) -> str:
+    prefix = "Escapadas" if template == "escape" else "Recuperación"
+    return f"{prefix} {season_label(filters)}"
 
 
 def view_filters(filters: dict) -> dict:
@@ -701,11 +817,24 @@ MUTED = "#5B6066"
 ACCENT = "#275A84"  # Deep blue of the letterhead; white text on it passes AA.
 
 
-def _layout(language: str, parts: dict, unsubscribe: str) -> str:
+PUBLIC_ASSETS = {"header.jpg": HEADER, "signature.png": SIGNATURE}
+
+
+def public_asset_url(name: str) -> str:
+    return f"{public_base()}/api/public/campaigns/assets/{name}"
+
+
+def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool = False) -> str:
+    """The email HTML. Images are embedded, or linked from AvantIA's public URL when the
+    email is sent by another platform (``hosted_images``): webmail drops embedded images
+    in bulk mail. ``parts`` may carry raw template markup around the free-dates block and
+    each of its rows (``windows_open``/``windows_close``, ``open``/``close``), for the
+    conditionals of an exported template; it is inserted as is, unescaped.
+    """
     chrome = CHROME[language]
     company = html.escape(company_name())
     site = site_url()
-    letterhead = _image_data_uri(HEADER)
+    letterhead = public_asset_url("header.jpg") if hosted_images else _image_data_uri(HEADER)
     header = ""
     if letterhead:
         image = (
@@ -754,15 +883,18 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
     if parts["windows"]:
         # Plain text in a table, so the dates show even when images are blocked.
         cells = "".join(
-            '<tr><td style="padding:12px 16px;border-top:1px solid #D3E3EF">'
+            row.get("open", "")
+            + '<tr><td style="padding:12px 16px;border-top:1px solid #D3E3EF">'
             f'<p style="margin:0;{FONT}font-size:16px;font-weight:bold;line-height:1.4;'
             f'color:{INK}">{html.escape(row["dates"])}</p>'
             f'<p style="margin:2px 0 0;{FONT}font-size:14px;line-height:1.5;color:{MUTED}">'
             f'{html.escape(row["nights"])} · {html.escape(row["detail"])}</p></td></tr>'
+            + row.get("close", "")
             for row in parts["windows"]
         )
         window_rows = (
-            '<tr><td style="padding:8px 32px 8px">'
+            parts.get("windows_open", "")
+            + '<tr><td style="padding:8px 32px 8px">'
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
             'style="background:#F4F8FC;border:1px solid #D3E3EF;border-radius:6px">'
             '<tr><td style="padding:14px 16px 10px">'
@@ -771,6 +903,7 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
             f'{html.escape(WINDOW_TEXT[language]["title"])}</p></td></tr>{cells}</table>'
             f'<p style="margin:10px 0 0;{FONT}font-size:13px;line-height:1.5;color:{MUTED}">'
             f'{html.escape(parts["windows_note"])}</p></td></tr>'
+            + parts.get("windows_close", "")
         )
     button = ""
     if parts["cta_label"] and parts["cta_url"]:
@@ -783,7 +916,9 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
         )
     signature = html.escape(chrome["signature"].format(company=company_name()))
     signature_image = ""
-    signature_banner = _image_data_uri(SIGNATURE)
+    signature_banner = (
+        public_asset_url("signature.png") if hosted_images else _image_data_uri(SIGNATURE)
+    )
     if signature_banner:
         signature_image = (
             f'<img src="{signature_banner}" width="420" alt="{company}" '
@@ -815,7 +950,8 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
         f'line-height:1.25;font-weight:bold;color:{INK}">{html.escape(parts["headline"])}'
         "</h1></td></tr>"
         f'<tr><td style="padding:18px 32px 0">'
-        f'<p style="{paragraph}">{html.escape(parts["greeting"])}</p>'
+        f'<p style="{paragraph}">{parts.get("greeting_html") or html.escape(parts["greeting"])}'
+        "</p>"
         f'{_paragraphs(parts["body"], paragraph)}</td></tr>'
         f"{window_rows}{offer_rows}{button}"
         f'<tr><td style="padding:24px 32px 32px"><p style="margin:0;{FONT}font-size:16px;'

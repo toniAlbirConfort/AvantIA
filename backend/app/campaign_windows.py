@@ -1,7 +1,8 @@
 """Free date windows for win-back campaigns.
 
 A campaign offers availability, not discounts: the operator picks the windows to offer,
-by hand or from the suggested weeks, and each guest is shown the ones that suit them
+by hand or from the suggestions (week-long stays, or short breaks around bank holidays
+and long weekends), and each guest is shown the ones that suit them
 best (their usual months first, then those where their usual apartment is free).
 
 Availability comes from the latest reservation import: an apartment is free in a window
@@ -19,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, is_parking
-from app.models import PropertySnapshot, ReservationSnapshot
+from app.models import PropertySnapshot, ReservationSnapshot, TariffHoliday
 from app.planning import BLOCKING_STATUSES, consolidated_reservations, latest_source_batch
 
 MAX_WINDOWS = 12
@@ -33,6 +34,12 @@ PACE_GAP = 0.05
 HIGH_DEMAND = 0.6
 DEFAULT_ARRIVAL_WEEKDAY = 5  # Saturday
 WINDOW_SOURCES = ("manual", "suggested")
+SUGGESTION_KINDS = ("weeks", "escapes")
+# Short breaks: the minimum stay of the getaway offer, booked closer to arrival.
+ESCAPE_NIGHTS = 3
+ESCAPE_LEAD_DAYS = 3
+ESCAPE_HOLIDAY_SCOPES = ("national", "regional")
+WINDOW_LABEL_MAX = 120
 
 
 class WindowError(ValueError):
@@ -56,9 +63,11 @@ def validate_windows(windows: Iterable[dict]) -> list[dict]:
         if nights > MAX_WINDOW_NIGHTS:
             raise WindowError(f"Cada ventana admite {MAX_WINDOW_NIGHTS} noches como máximo")
         source = item.get("source") if item.get("source") in WINDOW_SOURCES else "manual"
+        label = str(item.get("label") or "").strip()[:WINDOW_LABEL_MAX]
         key = (start.isoformat(), end.isoformat())
         clean.setdefault(key, {
             "id": f"{key[0]}_{key[1]}", "start": key[0], "end": key[1], "source": source,
+            "label": label,
         })
     if len(clean) > MAX_WINDOWS:
         raise WindowError(f"Una campaña admite {MAX_WINDOWS} ventanas de fechas como máximo")
@@ -166,51 +175,154 @@ def _sold_nights(
     return nights
 
 
-def suggest_windows(
-    db: Session, target_year: int, *, months: set[int] | None = None,
-    today: date | None = None,
-) -> dict:
-    """Weeks of the target year that still have free apartments, flagging the ones to push.
+def season_bounds(
+    target_year: int, month_from: int | None, month_to: int | None
+) -> tuple[date, date]:
+    """First day and the day after the last of the campaign's months in the target year.
 
-    Weeks start on the most common arrival weekday. A week is suggested when it has free
-    apartments and is behind the bookings the same week had one year earlier on this
-    date, or when it usually fills up (high demand last year) and still has room.
+    A range that wraps over the new year (December-January) is one season: December of
+    the target year to January of the next, as in app.retention.season_year.
     """
+    if not month_from or not month_to:
+        return date(target_year, 1, 1), date(target_year + 1, 1, 1)
+    last_year = target_year + 1 if month_from > month_to else target_year
+    end = date(last_year + 1, 1, 1) if month_to == 12 else date(last_year, month_to + 1, 1)
+    return date(target_year, month_from, 1), end
+
+
+def _holidays(db: Session, first: date, last: date) -> dict[date, list[str]]:
+    """National and Valencian holidays between two dates: the ones travellers plan around."""
+    rows = db.execute(
+        select(TariffHoliday.holiday_date, TariffHoliday.name)
+        .where(
+            TariffHoliday.holiday_date >= first, TariffHoliday.holiday_date <= last,
+            TariffHoliday.scope.in_(ESCAPE_HOLIDAY_SCOPES),
+        )
+        .order_by(TariffHoliday.holiday_date, TariffHoliday.scope, TariffHoliday.name)
+    ).all()
+    names: dict[date, list[str]] = {}
+    for row in rows:
+        names.setdefault(row.holiday_date, [])
+        if row.name not in names[row.holiday_date]:
+            names[row.holiday_date].append(row.name)
+    return names
+
+
+def escape_candidates(holidays: dict[date, list[str]], first: date, end: date) -> list[dict]:
+    """Short breaks starting between ``first`` and ``end``: holiday weekends and long weekends.
+
+    A holiday joins the weekend next to it, and a single working day between the two
+    becomes a bridge ("puente"). The guest arrives the evening before the first day off and
+    leaves on the last one; a break shorter than ESCAPE_NIGHTS starts earlier, so a lone
+    midweek holiday still gets its eve (Reyes: 3 to 6 January). Every Thursday also
+    gives a long weekend, Thursday to Sunday, unless it overlaps a holiday break.
+    """
+
+    def off(day: date) -> bool:
+        return day.weekday() >= 5 or day in holidays
+
+    one = timedelta(days=1)
+    breaks: dict[tuple[date, date], list[str]] = {}
+    for holiday in sorted(holidays):
+        lo = hi = holiday
+        for _ in range(2):  # Join the weekend, then a one-day bridge and what lies past it.
+            while off(lo - one):
+                lo -= one
+            while off(hi + one):
+                hi += one
+            if off(lo - 2 * one):
+                lo -= one
+            if off(hi + 2 * one):
+                hi += one
+        arrival, departure = lo - one, hi
+        if (departure - arrival).days < ESCAPE_NIGHTS:
+            arrival = departure - ESCAPE_NIGHTS * one
+        names = breaks.setdefault((arrival, departure), [])
+        names += [name for name in holidays[holiday] if name not in names]
+    items = [
+        {"start": a, "end": b, "kind": "holiday", "label": " · ".join(names)}
+        for (a, b), names in breaks.items()
+    ]
+    holiday_breaks = list(items)
+    thursday = first + timedelta(days=(3 - first.weekday()) % 7)
+    while thursday < end:
+        sunday = thursday + ESCAPE_NIGHTS * one
+        if not any(item["start"] < sunday and item["end"] > thursday for item in holiday_breaks):
+            items.append({
+                "start": thursday, "end": sunday, "kind": "long_weekend",
+                "label": "Fin de semana largo",
+            })
+        thursday += 7 * one
+    return sorted(
+        (item for item in items if first <= item["start"] < end),
+        key=lambda item: (item["start"], item["end"]),
+    )
+
+
+def suggest_windows(
+    db: Session, target_year: int, *, month_from: int | None = None,
+    month_to: int | None = None, kind: str = "weeks", today: date | None = None,
+) -> dict:
+    """Windows of the campaign's months with free apartments, flagging the ones to push.
+
+    ``weeks`` gives week-long stays starting on the most common arrival weekday;
+    ``escapes`` gives short breaks (see escape_candidates). A window is suggested when it
+    is behind the bookings the same dates had one year earlier on this date, or when it
+    usually fills up (high demand last year) and still has room.
+    """
+    if kind not in SUGGESTION_KINDS:
+        raise WindowError("Tipo de sugerencia no reconocido")
     today = today or date.today()
     units = _rentable_units(db)
     rows = [row for row in _reservations(db) if row.property_id in units]
     weekday = _arrival_weekday(rows, today)
-    capacity = len(units) * SUGGESTION_NIGHTS
-    start = date(target_year, 1, 1)
-    start += timedelta(days=(weekday - start.weekday()) % 7)
-    earliest = today + timedelta(days=SUGGESTION_LEAD_DAYS)
+    first, end = season_bounds(target_year, month_from, month_to)
+    if kind == "weeks":
+        candidates = []
+        start = first + timedelta(days=(weekday - first.weekday()) % 7)
+        while start < end:
+            candidates.append({
+                "start": start, "end": start + timedelta(days=SUGGESTION_NIGHTS),
+                "kind": "week", "label": "",
+            })
+            start += timedelta(days=SUGGESTION_NIGHTS)
+        earliest = today + timedelta(days=SUGGESTION_LEAD_DAYS)
+    else:
+        holidays = _holidays(db, first - timedelta(days=7), end + timedelta(days=7))
+        candidates = escape_candidates(holidays, first, end)
+        earliest = today + timedelta(days=ESCAPE_LEAD_DAYS)
     weeks = []
-    while start.year == target_year:
-        end = start + timedelta(days=SUGGESTION_NIGHTS)
-        if start >= earliest and (not months or start.month in months) and capacity:
-            free = len(units) - len(_blocked(rows, start, end))
-            previous_start = start - timedelta(days=364)  # Same weekday one year earlier.
-            previous_end = previous_start + timedelta(days=SUGGESTION_NIGHTS)
-            occupancy = round(_sold_nights(rows, start, end) / capacity, 3)
-            same_date = round(
-                _sold_nights(rows, previous_start, previous_end, today - timedelta(days=364))
-                / capacity, 3,
-            )
-            final = round(_sold_nights(rows, previous_start, previous_end) / capacity, 3)
-            reasons = []
-            if free and occupancy < same_date - PACE_GAP:
-                reasons.append("Va por detrás de las reservas del año pasado a estas fechas")
-            if free and final >= HIGH_DEMAND:
-                reasons.append("Semana muy demandada el año pasado y aún con sitio")
-            if free:
-                weeks.append({
-                    "start": start.isoformat(), "end": end.isoformat(),
-                    "nights": SUGGESTION_NIGHTS, "free_units": free, "units": len(units),
-                    "occupancy": occupancy, "last_year_same_date": same_date,
-                    "last_year_final": final, "suggested": bool(reasons), "reasons": reasons,
-                })
-        start = end
+    for item in candidates:
+        start, stop = item["start"], item["end"]
+        nights = (stop - start).days
+        capacity = len(units) * nights
+        if start < earliest or not capacity:
+            continue
+        free = len(units) - len(_blocked(rows, start, stop))
+        if not free:
+            continue
+        previous_start = start - timedelta(days=364)  # Same weekday one year earlier.
+        previous_end = previous_start + timedelta(days=nights)
+        occupancy = round(_sold_nights(rows, start, stop) / capacity, 3)
+        same_date = round(
+            _sold_nights(rows, previous_start, previous_end, today - timedelta(days=364))
+            / capacity, 3,
+        )
+        final = round(_sold_nights(rows, previous_start, previous_end) / capacity, 3)
+        reasons = []
+        if occupancy < same_date - PACE_GAP:
+            reasons.append("Va por detrás de las reservas del año pasado a estas fechas")
+        if final >= HIGH_DEMAND:
+            reasons.append("Fechas muy demandadas el año pasado y aún con sitio")
+        weeks.append({
+            "start": start.isoformat(), "end": stop.isoformat(), "nights": nights,
+            "kind": item["kind"], "label": item["label"],
+            "free_units": free, "units": len(units),
+            "occupancy": occupancy, "last_year_same_date": same_date,
+            "last_year_final": final, "suggested": bool(reasons), "reasons": reasons,
+        })
     return {
-        "target_year": target_year, "as_of": today.isoformat(),
+        "target_year": target_year, "as_of": today.isoformat(), "kind": kind,
+        "period": {"start": first.isoformat(), "end": end.isoformat()},
         "arrival_weekday": weekday, "units": len(units), "weeks": weeks,
     }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
-import { api } from './api'
-import type { CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignWindow, CampaignWindowSuggestions } from './types'
+import { ArrowLeft, CalendarPlus, Download, ExternalLink, Eye, Mail, Monitor, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
+import { api, apiDownload } from './api'
+import type { CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -43,22 +43,33 @@ function formatRange(start: string, end: string) {
   return `${formatDate(start)} – ${formatDate(end)} · ${nights} ${nights === 1 ? 'noche' : 'noches'}`
 }
 
+// The period ends the day after its last day.
+function lastDay(end: string) {
+  const day = new Date(`${end}T12:00:00Z`)
+  day.setUTCDate(day.getUTCDate() - 1)
+  return day.toISOString().slice(0, 10)
+}
+
 function monthList(months: number[] | undefined) {
   if (!months?.length) return ''
   const names = months.map(month => MONTHS[month - 1])
   return names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`
 }
 
-function yearList(years: number[]) {
+function yearList(years: (number | string)[]) {
   if (years.length < 2) return years.join('')
   return `${years.slice(0, -1).join(', ')} y ${years[years.length - 1]}`
 }
 
 export function filtersText(filters: CampaignDetail['filters']) {
-  const months = filters.month_from && filters.month_to
-    ? filters.month_from === filters.month_to ? ` en ${MONTHS[filters.month_from - 1]}` : ` entre ${MONTHS[filters.month_from - 1]} y ${MONTHS[filters.month_to - 1]}`
+  const { month_from: from, month_to: to, target_year: target } = filters
+  const wraps = !!from && !!to && from > to
+  const months = from && to
+    ? from === to ? ` en ${MONTHS[from - 1]}` : ` entre ${MONTHS[from - 1]} y ${MONTHS[to - 1]}`
     : ''
-  const parts = [`Se alojaron${months} en ${yearList(filters.base_years)} y no tienen reserva para ${filters.target_year}`]
+  const years = wraps ? `los inviernos de ${yearList(filters.base_years.map(year => `${year}-${String(year + 1).slice(-2)}`))}` : yearList(filters.base_years)
+  const period = wraps ? `${MONTHS[from! - 1]} de ${target} a ${MONTHS[to! - 1]} de ${target + 1}` : String(target)
+  const parts = [`Se alojaron${months} en ${years} y no tienen reserva para ${period}`]
   if (filters.min_stays > 1) parts.push(`${filters.min_stays} o más estancias`)
   if (filters.channel) parts.push(`canal habitual ${filters.channel}`)
   if (filters.contact !== 'any') parts.push(CONTACT_LABELS[filters.contact])
@@ -96,8 +107,8 @@ export function Campaigns({ onRetention }: { onRetention: () => void }) {
 
 function DemoNotice() {
   return <Alert variant="info" role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    <strong className="text-xs font-semibold uppercase tracking-wide">Envío desactivado</strong>
-    <span>AvantIA prepara la campaña, su audiencia y cada email tal como lo recibiría el cliente. Todavía no se envía ningún correo: el envío se activará al conectar el proveedor de email.</span>
+    <strong className="text-xs font-semibold uppercase tracking-wide">Se envía desde Brevo</strong>
+    <span>AvantIA prepara la campaña, su audiencia y cada email tal como lo recibiría el cliente, pero no envía correos. «Exportar para Brevo» descarga los contactos y las plantillas para crear allí el envío.</span>
   </Alert>
 }
 
@@ -155,6 +166,8 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const [content, setContent] = useState<CampaignContent>({})
   const [offer, setOffer] = useState<CampaignOffer>({ code: '', valid_until: '', cta_url: '' })
   const [windows, setWindows] = useState<CampaignWindow[]>([])
+  const [template, setTemplate] = useState<CampaignTemplate>('recovery')
+  const [exporting, setExporting] = useState(false)
   const [language, setLanguage] = useState<CampaignLanguage>('es')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -174,7 +187,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const previewRef = useRef<HTMLDivElement>(null)
 
   const apply = useCallback((detail: CampaignDetail) => {
-    setCampaign(detail); setName(detail.name); setContent(detail.content); setOffer(detail.offer); setWindows(detail.windows); setDirty(false)
+    setCampaign(detail); setName(detail.name); setContent(detail.content); setOffer(detail.offer); setWindows(detail.windows); setTemplate(detail.template); setDirty(false)
   }, [])
 
   useEffect(() => {
@@ -198,15 +211,20 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     return () => window.clearTimeout(timer)
   }, [campaign, id, content, offer, windows, target])
 
+  // The proposed text of a language, from the texts chosen now (saved or not).
+  function proposed(code: CampaignLanguage) {
+    return (campaign!.templates.find(item => item.code === template)?.content || campaign!.defaults)[code]
+  }
+
   function updateField(field: keyof CampaignContentFields, value: string) {
-    setContent(current => ({ ...current, [language]: { ...(current[language] || campaign!.defaults[language]), [field]: value } }))
+    setContent(current => ({ ...current, [language]: { ...(current[language] || proposed(language)), [field]: value } }))
     setDirty(true); setNotice('')
   }
 
   function insertVariable(variable: string) {
     const token = `{${variable}}`
     const target = focused.current
-    const fields = content[language] || campaign!.defaults[language]
+    const fields = content[language] || proposed(language)
     if (!target) { updateField('body', `${fields.body}${fields.body.endsWith(' ') || !fields.body ? '' : ' '}${token}`); return }
     const value = fields[target.field]
     const start = target.element.selectionStart ?? value.length
@@ -225,7 +243,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     setContent(current => {
       const next = { ...current }
       if (next[code]) delete next[code]
-      else next[code] = { ...campaign!.defaults[code] }
+      else next[code] = { ...proposed(code) }
       return next
     })
     setDirty(true)
@@ -234,9 +252,28 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   async function save() {
     setSaving(true); setError(''); setNotice('')
     try {
-      apply(await api<CampaignDetail>(`/api/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() || campaign!.name, content, offer, windows }) }))
+      apply(await api<CampaignDetail>(`/api/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() || campaign!.name, template, content, offer, windows }) }))
       setNotice('Cambios guardados.')
     } catch (err) { setError((err as Error).message) } finally { setSaving(false) }
+  }
+
+  // Switching the proposed texts rewrites every language the campaign has, so it asks first.
+  function changeTemplate(code: CampaignTemplate) {
+    const next = campaign!.templates.find(item => item.code === code)
+    if (!next || code === template) return
+    if (!window.confirm(`Se sustituirán los textos de todos los idiomas por los de «${next.label}». ¿Continuar?`)) return
+    setContent(current => Object.fromEntries(Object.keys(current).map(key => [key, { ...next.content[key as CampaignLanguage] }])))
+    const prefix = { recovery: 'Recuperación ', escape: 'Escapadas ' }
+    if (name.startsWith(prefix[template])) setName(prefix[code] + name.slice(prefix[template].length))
+    setTemplate(code); setDirty(true); setNotice('')
+  }
+
+  async function exportBrevo() {
+    setExporting(true); setError(''); setNotice('')
+    try {
+      await apiDownload(`/api/campaigns/${id}/export/brevo`, `brevo-campana-${id}.zip`)
+      setNotice('Exportación descargada. Sigue los pasos de LEEME.txt para crear la campaña en Brevo; no se ha enviado nada.')
+    } catch (err) { setError((err as Error).message) } finally { setExporting(false) }
   }
 
   async function rebuild() {
@@ -288,7 +325,8 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   if (!campaign) return <div className="grid gap-3" role="status" aria-label="Cargando campaña"><Skeleton className="h-16 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>
 
   const audience = campaign.audience
-  const fields = content[language] || campaign.defaults[language]
+  const defaults = campaign.templates.find(item => item.code === template)?.content || campaign.defaults
+  const fields = content[language] || defaults[language]
   const enabled = !!content[language]
   const countByLanguage = new Map(audience.languages.map(item => [item.language, item.count]))
   // Guests with an unknown language, or one without saved text, get the English version.
@@ -305,6 +343,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="ghost" onClick={() => void remove()}><Trash2 size={16} aria-hidden="true" /> Eliminar</Button>
+        <Button type="button" variant="outline" onClick={() => void exportBrevo()} disabled={dirty || exporting || !windows.length || !audience.included} title={dirty ? 'Guarda los cambios antes de exportar' : !windows.length ? 'Añade fechas libres antes de exportar' : 'Descarga los contactos y las plantillas para enviarla desde Brevo'}><Download size={16} aria-hidden="true" /> {exporting ? 'Exportando…' : 'Exportar para Brevo'}</Button>
         <Button type="button" onClick={() => void save()} disabled={!dirty || saving}><Save size={16} aria-hidden="true" /> {saving ? 'Guardando…' : dirty ? 'Guardar cambios' : 'Guardado'}</Button>
       </div>
     </div>
@@ -341,7 +380,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
     </section>
 
-    <Windows campaignId={id} windows={windows} onChange={changeWindows} />
+    <Windows campaignId={id} windows={windows} initialKind={template === 'escape' ? 'escapes' : 'weeks'} onChange={changeWindows} />
 
     <section aria-labelledby="message-title" className="grid gap-3">
       <h2 id="message-title" className="text-lg font-semibold">3 · Mensaje</h2>
@@ -358,6 +397,12 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
           </Card>
 
           <Card className="grid gap-4 p-4">
+            <label className="grid gap-1 text-xs font-medium sm:max-w-xs">Textos propuestos
+              <Select value={template} onChange={event => changeTemplate(event.target.value as CampaignTemplate)}>
+                {campaign.templates.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
+              </Select>
+              <span className="font-normal leading-5 text-muted-foreground">{template === 'escape' ? 'Presenta las estancias desde 3 noches como una forma nueva de venir: puentes, fines de semana largos o unos días de sol.' : 'Invita a volver a quien no ha reservado este año.'}</span>
+            </label>
             <div className="grid gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">Texto por idioma</h3>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Idioma que editas">{campaign.languages.map(item => {
@@ -380,7 +425,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
                 {field.hint && <span className="font-normal text-muted-foreground">{field.hint}</span>}
               </label>)}
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="ghost" size="sm" onClick={() => { setContent(current => ({ ...current, [language]: { ...campaign.defaults[language] } })); setDirty(true) }}><RotateCcw size={15} aria-hidden="true" /> Restaurar texto propuesto</Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => { setContent(current => ({ ...current, [language]: { ...defaults[language] } })); setDirty(true) }}><RotateCcw size={15} aria-hidden="true" /> Restaurar texto propuesto</Button>
                 {language !== campaign.fallback_language && <Button type="button" variant="ghost" size="sm" onClick={() => toggleLanguage(language)}>Quitar este idioma</Button>}
               </div>
             </>}
@@ -539,7 +584,8 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
   </section>
 }
 
-function Windows({ campaignId, windows, onChange }: { campaignId: number; windows: CampaignWindow[]; onChange: (windows: CampaignWindow[]) => void }) {
+function Windows({ campaignId, windows, initialKind, onChange }: { campaignId: number; windows: CampaignWindow[]; initialKind: CampaignWindowKind; onChange: (windows: CampaignWindow[]) => void }) {
+  const [kind, setKind] = useState<CampaignWindowKind>(initialKind)
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [formError, setFormError] = useState('')
@@ -549,8 +595,9 @@ function Windows({ campaignId, windows, onChange }: { campaignId: number; window
 
   const loadSuggestions = useCallback(() => {
     setSuggestionsError('')
-    api<CampaignWindowSuggestions>(`/api/campaigns/${campaignId}/windows/suggestions`).then(setSuggestions).catch(err => setSuggestionsError((err as Error).message))
-  }, [campaignId])
+    setSuggestions(null)
+    api<CampaignWindowSuggestions>(`/api/campaigns/${campaignId}/windows/suggestions?kind=${kind}`).then(setSuggestions).catch(err => setSuggestionsError((err as Error).message))
+  }, [campaignId, kind])
   useEffect(loadSuggestions, [loadSuggestions])
 
   const added = new Set(windows.map(item => `${item.start}_${item.end}`))
@@ -581,12 +628,12 @@ function Windows({ campaignId, windows, onChange }: { campaignId: number; window
       <Card className="grid gap-3 p-4">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">En la campaña ({windows.length} de {MAX_WINDOWS})</h3>
         {windows.length === 0
-          ? <p className="text-sm text-muted-foreground">Aún no hay fechas. Añádelas a mano o desde las semanas con sitio.</p>
+          ? <p className="text-sm text-muted-foreground">Aún no hay fechas. Añádelas a mano o desde las sugerencias.</p>
           : <ul className="grid gap-2">{windows.map(item => <li key={`${item.start}_${item.end}`} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
             <div className="min-w-0 select-text">
               <strong className="block text-sm font-semibold">{formatRange(item.start, item.end)}</strong>
               <small className="text-xs text-muted-foreground">
-                {item.source === 'suggested' ? 'Sugerida' : 'Añadida a mano'}
+                {item.label ? `${item.label} · ` : ''}{item.source === 'suggested' ? 'Sugerida' : 'Añadida a mano'}
                 {item.units ? ` · ${item.free_units} de ${item.units} apartamentos libres` : ' · la disponibilidad se calcula al guardar'}
               </small>
               {!!item.units && item.free_units === 0 && <small className="block text-xs font-semibold text-warning-ink">Sin apartamentos libres: no se ofrecerá</small>}
@@ -607,35 +654,41 @@ function Windows({ campaignId, windows, onChange }: { campaignId: number; window
       <Card className="grid gap-3 p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">Semanas con apartamentos libres en {suggestions?.target_year ?? '…'}</h3>
-            {suggestions && <p className="mt-1 text-xs leading-5 text-muted-foreground">De {WEEKDAYS[suggestions.arrival_weekday]} a {WEEKDAYS[suggestions.arrival_weekday]}, el día de llegada más habitual. Se sugieren las que van por detrás de las reservas del año pasado a estas fechas y las que el año pasado se llenaron y aún tienen sitio.</p>}
+            <div className="mb-2 flex w-fit rounded-md border border-border bg-background p-1" role="group" aria-label="Tipo de fechas">
+              <Button type="button" size="sm" variant={kind === 'weeks' ? 'secondary' : 'ghost'} aria-pressed={kind === 'weeks'} onClick={() => setKind('weeks')}>Semanas</Button>
+              <Button type="button" size="sm" variant={kind === 'escapes' ? 'secondary' : 'ghost'} aria-pressed={kind === 'escapes'} onClick={() => setKind('escapes')}>Escapadas</Button>
+            </div>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">{kind === 'escapes' ? 'Escapadas' : 'Semanas'} con apartamentos libres{suggestions ? ` · ${formatDate(suggestions.period.start)} – ${formatDate(lastDay(suggestions.period.end))}` : ''}</h3>
+            {suggestions && <p className="mt-1 text-xs leading-5 text-muted-foreground">{kind === 'escapes'
+              ? 'Puentes y festivos nacionales y de la Comunitat unidos al fin de semana, y fines de semana largos de jueves a domingo, desde 3 noches.'
+              : `De ${WEEKDAYS[suggestions.arrival_weekday]} a ${WEEKDAYS[suggestions.arrival_weekday]}, el día de llegada más habitual.`} Se sugieren las que van por detrás de las reservas del año pasado a estas fechas y las que el año pasado se llenaron y aún tienen sitio.</p>}
           </div>
-          <div className="flex rounded-md border border-border bg-background p-1" role="group" aria-label="Semanas a mostrar">
+          <div className="flex rounded-md border border-border bg-background p-1" role="group" aria-label="Fechas a mostrar">
             <Button type="button" size="sm" variant={!showAll ? 'secondary' : 'ghost'} aria-pressed={!showAll} onClick={() => setShowAll(false)}>Sugeridas</Button>
             <Button type="button" size="sm" variant={showAll ? 'secondary' : 'ghost'} aria-pressed={showAll} onClick={() => setShowAll(true)}>Todas</Button>
           </div>
         </div>
         {suggestionsError && <Alert variant="destructive" className="flex items-center justify-between gap-4"><span>{suggestionsError}</span><Button type="button" variant="outline" size="sm" onClick={loadSuggestions}>Reintentar</Button></Alert>}
         {!suggestions && !suggestionsError && <div className="grid gap-2" role="status" aria-label="Cargando semanas"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>}
-        {suggestions && weeks.length === 0 && <p className="text-sm text-muted-foreground">{showAll ? 'No quedan semanas con apartamentos libres en los meses de la campaña.' : 'Ninguna semana destaca ahora mismo. Pulsa «Todas» para ver todas las que tienen sitio.'}</p>}
+        {suggestions && weeks.length === 0 && <p className="text-sm text-muted-foreground">{showAll ? 'No quedan fechas con apartamentos libres en los meses de la campaña.' : 'Ninguna fecha destaca ahora mismo. Pulsa «Todas» para ver todas las que tienen sitio.'}</p>}
         {weeks.length > 0 && <div className="max-h-[28rem] overflow-auto rounded-md border border-border">
           <Table className="min-w-[38rem]">
             <TableHeader><TableRow>
-              <TableHead>Semana</TableHead><TableHead className="text-right">Libres</TableHead><TableHead className="text-right">Vendido</TableHead><TableHead className="text-right">Año pasado</TableHead><TableHead className="text-right"><span className="sr-only">Acciones</span></TableHead>
+              <TableHead>Fechas</TableHead><TableHead className="text-right">Libres</TableHead><TableHead className="text-right">Vendido</TableHead><TableHead className="text-right">Año pasado</TableHead><TableHead className="text-right"><span className="sr-only">Acciones</span></TableHead>
             </TableRow></TableHeader>
             <TableBody>{weeks.map(item => {
               const isAdded = added.has(`${item.start}_${item.end}`)
-              return <TableRow key={item.start}>
-                <TableCell className="select-text text-sm"><strong className="block font-semibold">{formatDate(item.start)} – {formatDate(item.end)}</strong>{item.reasons.map(reason => <small key={reason} className="block text-xs text-muted-foreground">{reason}</small>)}</TableCell>
+              return <TableRow key={`${item.start}_${item.end}`}>
+                <TableCell className="select-text text-sm"><strong className="block font-semibold">{formatDate(item.start)} – {formatDate(item.end)}</strong><small className="block text-xs text-muted-foreground">{item.nights} noches{item.label ? ` · ${item.label}` : ''}</small>{item.reasons.map(reason => <small key={reason} className="block text-xs text-muted-foreground">{reason}</small>)}</TableCell>
                 <TableCell className="text-right text-sm tabular-nums">{item.free_units} de {item.units}</TableCell>
                 <TableCell className="text-right text-sm tabular-nums">{percent.format(item.occupancy)}</TableCell>
                 <TableCell className="text-right text-sm tabular-nums">{percent.format(item.last_year_same_date)}<small className="block text-xs text-muted-foreground">al final {percent.format(item.last_year_final)}</small></TableCell>
-                <TableCell className="text-right"><Button type="button" variant="ghost" size="sm" disabled={isAdded || full} onClick={() => add({ start: item.start, end: item.end, source: 'suggested' })}>{isAdded ? 'Añadida' : <><Plus size={15} aria-hidden="true" /> Añadir</>}</Button></TableCell>
+                <TableCell className="text-right"><Button type="button" variant="ghost" size="sm" disabled={isAdded || full} onClick={() => add({ start: item.start, end: item.end, source: 'suggested', label: item.label })}>{isAdded ? 'Añadida' : <><Plus size={15} aria-hidden="true" /> Añadir</>}</Button></TableCell>
               </TableRow>
             })}</TableBody>
           </Table>
         </div>}
-        <p className="text-xs leading-5 text-muted-foreground">«Vendido» son las noches ya vendidas de esa semana. «Año pasado» es lo que llevaba vendido la misma semana hace un año, en esta misma fecha, y lo que vendió al final. Sin garajes.</p>
+        <p className="text-xs leading-5 text-muted-foreground">«Vendido» son las noches ya vendidas de esas fechas. «Año pasado» es lo que llevaban vendido las mismas fechas hace un año, en este mismo día, y lo que vendieron al final. Sin garajes.</p>
       </Card>
     </div>
   </section>

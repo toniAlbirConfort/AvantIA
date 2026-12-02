@@ -392,3 +392,33 @@ def test_garages_are_listed_but_not_counted(db):
         ("G2-1", True), ("G1-1", True), ("APT-1", False),
     ]
     assert retention_view(db, target_year=TARGET, min_stays=2)["items"] == []
+
+
+def test_month_range_over_the_new_year_is_one_season(db):
+    from app.retention import season_year
+
+    assert season_year(date(2027, 1, 5), 12, 1) == 2026
+    assert season_year(date(2026, 12, 5), 12, 1) == 2026
+    assert season_year(date(2027, 1, 5), 1, 3) == 2027
+    assert season_year(date(2027, 1, 5), None, None) == 2027
+    stays(
+        db,
+        # Winter 2025-26 (January 2026) and winter 2023-24: to win back for winter 2026-27.
+        ("Ana Invierno", date(2026, 1, 5), "paid", "Albir Confort"),
+        ("Ana Invierno", date(2023, 12, 5), "paid", "Albir Confort"),
+        # Already booked January 2027: back for winter 2026-27.
+        ("Luis Enero", date(2025, 12, 5), "paid", "Albir Confort"),
+        ("Luis Enero", date(2027, 1, 5), "confirmed", "Albir Confort", date(2026, 11, 2)),
+        # January 2025 belongs to winter 2024-25; a booking for January 2026 is last
+        # winter, not this one, so she is still to win back.
+        ("Eva Pasada", date(2025, 1, 5), "paid", "Albir Confort"),
+        ("Eva Pasada", date(2026, 1, 3), "paid", "Albir Confort"),
+        # Winter 2022-23 is outside the reference seasons 2023-2025.
+        ("Rosa Vieja", date(2023, 1, 5), "paid", "Albir Confort"),
+    )
+    result = retention_view(db, target_year=TARGET, month_from=12, month_to=1)
+    by_key = {item["key"]: item for item in result["items"]}
+    assert sorted(by_key) == ["ana invierno", "eva pasada"]
+    assert by_key["ana invierno"]["years"] == [2023, 2025]
+    assert by_key["eva pasada"]["years"] == [2024, 2025] and by_key["eva pasada"]["stays"] == 2
+    assert {"year": 2026, "reservations": 1} in result["years_available"]
