@@ -63,6 +63,23 @@ export function Status({ value }: { value: string }) {
   return <Badge className={appearance.badge}><span className="mr-1.5 inline-block size-1.5 rounded-full bg-current" aria-hidden="true" />{appearance.label}</Badge>
 }
 
+const followupAppearance: Record<string, string> = {
+  pending: 'bg-warning-bg text-warning-ink',
+  dismissed: 'bg-muted text-muted-foreground',
+  other: 'bg-info-bg text-info-ink',
+}
+
+function checkedLabel(value: string | null | undefined) {
+  if (!value) return undefined
+  return `Leído en Avantio el ${new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))}`
+}
+
+function Followup({ item }: { item: ReservationRecord }) {
+  if (item.status !== 'inquiry') return <span className="text-xs text-muted-foreground" aria-label="Sin seguimiento">—</span>
+  if (!item.followup_status) return <span className="text-xs text-muted-foreground">Sin leer</span>
+  return <span className={`inline-flex max-w-56 rounded-md px-2 py-1 text-xs font-medium ${followupAppearance[item.followup_kind || 'other']}`} title={checkedLabel(item.followup_checked_at)}>{item.followup_status}</span>
+}
+
 export function Reservations({ onImport }: { onImport: () => void }) {
   const [data, setData] = useState<ReservationsResponse | null>(null)
   const [query, setQuery] = useState('')
@@ -203,13 +220,14 @@ export function Reservations({ onImport }: { onImport: () => void }) {
 
     {data && data.items.length > 0 && <>
       <div className="hidden overflow-x-auto rounded-lg border border-border bg-card lg:block">
-        <Table className="min-w-[1050px]">
-          <TableHeader><TableRow className="hover:bg-transparent"><TableHead>Reserva</TableHead><TableHead>Estado</TableHead><TableHead>Localizador</TableHead><TableHead>Cliente</TableHead><TableHead>Alertas</TableHead><TableHead className="text-right">Importe</TableHead><TableHead><span className="sr-only">Detalle</span></TableHead></TableRow></TableHeader>
+        <Table className="min-w-[1200px]">
+          <TableHeader><TableRow className="hover:bg-transparent"><TableHead>Reserva</TableHead><TableHead>Estado</TableHead><TableHead>Seguimiento</TableHead><TableHead>Localizador</TableHead><TableHead>Cliente</TableHead><TableHead>Alertas</TableHead><TableHead className="text-right">Importe</TableHead><TableHead><span className="sr-only">Detalle</span></TableHead></TableRow></TableHeader>
           <TableBody>{data.items.map(item => {
             const state = statusAppearance[item.status] || statusAppearance.cancelled
             return <TableRow key={item.locator} className={`border-l-4 ${state.stripe} bg-brand-yellow-light/35 hover:bg-brand-yellow-light/55`}>
               <TableCell className="min-w-60"><strong className="block text-sm">{dateLabel(item.start_date)} – {dateLabel(item.end_date)}</strong><span className="mt-1 block max-w-64 truncate text-xs text-muted-foreground" title={item.property_name}>{item.property_name} · {item.property_id}</span></TableCell>
               <TableCell><Status value={item.status} /></TableCell>
+              <TableCell className="min-w-40"><Followup item={item} /></TableCell>
               <TableCell><strong className="font-medium">{item.locator}</strong><small className="mt-1 block text-xs text-muted-foreground">Creada {dateLabel(item.created_on)}</small></TableCell>
               <TableCell className="min-w-56"><span className="block max-w-64 truncate font-medium" title={item.display_name}>{item.display_name || 'Huésped sin nombre'}</span><small className="mt-1 block text-xs text-muted-foreground">{occupancy(item)}</small></TableCell>
               <TableCell>{Number(item.pending) > 0 ? <span className="inline-flex rounded-md bg-warning-bg px-2 py-1 text-xs font-medium text-warning-ink">Pendiente {money(item.pending)}</span> : <span className="text-xs text-muted-foreground">Sin pendiente</span>}</TableCell>
@@ -225,6 +243,7 @@ export function Reservations({ onImport }: { onImport: () => void }) {
           const state = statusAppearance[item.status] || statusAppearance.cancelled
           return <Card className={`overflow-hidden border-l-4 ${state.stripe} bg-brand-yellow-light/35 p-4`} key={item.locator}>
             <div className="flex items-start justify-between gap-3"><div className="min-w-0"><strong className="block text-sm">{dateLabel(item.start_date)} – {dateLabel(item.end_date)}</strong><span className="mt-1 block truncate text-xs text-muted-foreground">{item.property_name} · {item.property_id}</span></div><Status value={item.status} /></div>
+            {item.status === 'inquiry' && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">Seguimiento</span><Followup item={item} /></div>}
             <div className="mt-3 grid grid-cols-[1fr_auto] items-end gap-3"><div className="min-w-0"><strong className="block truncate text-sm">{item.display_name || 'Huésped sin nombre'}</strong><small className="mt-1 block text-xs text-muted-foreground">{item.locator} · {occupancy(item)}</small></div><strong className="text-right text-sm tabular-nums">{money(item.total)}</strong></div>
             <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/70 pt-3"><small className="text-xs text-muted-foreground">Creada {dateLabel(item.created_on)}</small>{Number(item.pending) > 0 && <span className="rounded-md bg-warning-bg px-2 py-1 text-xs font-medium text-warning-ink">Pendiente {money(item.pending)}</span>}</div>
             <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={() => setSelected(item)}>Ver detalle <ExternalLink size={14} /></Button>
@@ -239,7 +258,7 @@ export function Reservations({ onImport }: { onImport: () => void }) {
       <section data-slot="reservation-dialog" className="flex h-full max-h-[100dvh] w-full max-w-xl flex-col overflow-hidden border-l border-border bg-card shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="reservation-detail-title" aria-describedby="reservation-detail-description">
         <header className="flex items-start justify-between gap-4 border-b border-border p-5 sm:p-7"><div className="min-w-0"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">RESERVA / {statusAppearance[selected.status]?.label.toUpperCase() || selected.status.toUpperCase()}</p><h2 id="reservation-detail-title" className="break-words text-xl font-semibold">{selected.display_name || 'Huésped sin nombre'}</h2><p id="reservation-detail-description" className="mt-1 text-sm text-muted-foreground">Localizador {selected.locator}</p></div><Button type="button" variant="ghost" size="icon" data-slot="reservation-dialog-close" className="shrink-0" onClick={() => setSelected(null)} aria-label="Cerrar detalle"><X aria-hidden="true" /></Button></header>
         <div className="flex-1 overflow-y-auto p-5 sm:p-7">
-          <div className="mb-5 flex flex-wrap items-center gap-2"><Status value={selected.status} /><span className="text-xs text-muted-foreground">Creada {dateLabel(selected.created_on)}</span></div>
+          <div className="mb-5 flex flex-wrap items-center gap-2"><Status value={selected.status} />{selected.status === 'inquiry' && <Followup item={selected} />}<span className="text-xs text-muted-foreground">Creada {dateLabel(selected.created_on)}</span></div>
           <dl className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3">
             {[
               ['Alojamiento', `${detailProperty || selected.property_name} · ${selected.property_id}`],

@@ -15,7 +15,13 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
-from app.models import ImportBatch, PropertySnapshot, ReservationDetail, ReservationSnapshot
+from app.models import (
+    ImportBatch,
+    PropertySnapshot,
+    ReservationDetail,
+    ReservationFollowup,
+    ReservationSnapshot,
+)
 
 PARSER_VERSION = "2"
 MAX_BYTES = 10_000_000
@@ -766,14 +772,44 @@ def reservations_view(
     else:
         items.sort(key=lambda item: item["created_on"] or date.max)
     total = len(items)
+    page = items[offset : offset + limit]
+    _attach_followups(db, page)
     return {
-        "items": items[offset : offset + limit],
+        "items": page,
         "total": total,
         "offset": offset,
         "limit": limit,
         "has_snapshot": True,
         "properties": property_options,
     }
+
+
+def _attach_followups(db: Session, items: list[dict]) -> None:
+    """Add Avantio's "Estado seguimiento" to the information requests of a page.
+
+    Only requests carry it: a request that later became a booking keeps its old row in
+    ``reservation_followups``, which no longer describes it. ``followup_status`` is None
+    while the request has not been read yet (or its page could not be read).
+    """
+    from app.followups import followup_kind
+
+    locators = {item["locator"] for item in items if item["status"] == "inquiry"}
+    stored = (
+        {
+            row.locator: row
+            for row in db.scalars(
+                select(ReservationFollowup).where(ReservationFollowup.locator.in_(locators))
+            )
+        }
+        if locators
+        else {}
+    )
+    for item in items:
+        row = stored.get(item["locator"]) if item["status"] == "inquiry" else None
+        status = row.status if row else None
+        item["followup_status"] = status
+        item["followup_kind"] = followup_kind(status)
+        item["followup_checked_at"] = row.checked_at if row and status else None
 
 
 def planning_view(

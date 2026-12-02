@@ -134,3 +134,18 @@ def test_store_keeps_last_good_status(requests):
     assert failed.status == "Para revisar" and failed.failures == 1
     assert requests.get(ReservationFollowup, "otro") is None
     assert requests.get(ReservationFollowup, "1000003-1").status == "Desestimado - sin seguimiento"
+
+
+def test_reservations_view_shows_followup_of_requests_only(requests):
+    from app.planning import reservations_view
+
+    items = {item["locator"]: item for item in reservations_view(requests, limit=100)["items"]}
+    assert items["1000003-1"]["followup_status"] == "Para revisar"
+    assert items["1000003-1"]["followup_kind"] == "pending"
+    assert items["1000003-1"]["followup_checked_at"] is not None
+    assert items["1000005-1"]["followup_kind"] == "dismissed"
+    # Not read yet, read without a status, or not a request: nothing to show.
+    for locator in ("1000001-1", "1000008-1", "1000007-1"):
+        assert items[locator]["followup_status"] is None
+        assert items[locator]["followup_kind"] is None
+        assert items[locator]["followup_checked_at"] is None
