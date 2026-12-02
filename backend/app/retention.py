@@ -9,11 +9,12 @@ and a Booking one for the same guest). The link quality travels with every row s
 nobody contacts the wrong person: ``exact`` (one person, perhaps several records),
 ``ambiguous`` (several people) or ``none``.
 
-Information requests for the target year count too (app.followups): a guest who asked
-for it, or asked that year for later dates, is no one to win back for that year while the
-request is being worked on or once the team dismissed it, so the guest leaves the list and
-its campaigns. Requests that lapsed without either keep the guest on the list with the
-request and the team's note. Requests for other years never hide anyone.
+Information requests count too (app.followups): a guest who asked for information for
+the target year (arrival that year), or asked that year for later dates, already talked to
+us that year and is no one to win back, whatever the request's status: the guest leaves the
+list and its campaigns. A request only counts for its arrival year, so a stay asked for
+December 2026 - January 2027 hides the guest in 2026 but not in 2027. With a month range,
+requests for other months of the target year are listed instead, like bookings.
 """
 
 from __future__ import annotations
@@ -235,7 +236,7 @@ def retention_view(
         "target_year": target, "base_years": years, "channels": list(CHANNELS),
         "summary": {
             "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
-            "dismissed_inquiries": 0,
+            "dismissed_inquiries": 0, "lapsed_inquiries": 0,
         },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
@@ -252,8 +253,10 @@ def retention_view(
     # Active bookings (pre-reservations included) per arrival year, so the view can
     # show which years have data, future ones too.
     per_year: Counter[int] = Counter()
-    # Information requests for the target year (or later ones asked this year).
+    # Information requests that hide the guest: for the target year (within the month
+    # range) or asked that year for later dates. Those for other months are only listed.
     inquiries: dict[str, list] = defaultdict(list)
+    other_inquiries: dict[str, list] = defaultdict(list)
 
     def in_months(day: date) -> bool:
         return months is None or day.month in months
@@ -271,6 +274,8 @@ def retention_view(
             )
         ):
             inquiries[key].append(row)
+        elif row.status == "inquiry" and row.start_date.year == target:
+            other_inquiries[key].append(row)
         if active and in_months(row.start_date):
             per_year[row.start_date.year] += 1
         if active and row.start_date.year == target:
@@ -294,20 +299,23 @@ def retention_view(
         ).all()
     )
     asked = [row for key, rows in inquiries.items() if key in stays for row in rows]
-    locators = {row.locator for row in asked}
+    listed = [row for key, rows in other_inquiries.items() if key in stays for row in rows]
+    locators = {row.locator for row in asked + listed}
     statuses = followups_for(db, locators)
     notes = {} if not locators else dict(db.execute(
         select(ReservationDetail.locator, ReservationDetail.comments)
         .where(ReservationDetail.locator.in_(locators))
     ).all())
-    # Why a guest leaves the list: a request in progress wins over a dismissed one.
+    # Any such request hides the guest; the summary tells why, the request in progress
+    # first, then a dismissed one, then one whose dates passed without either.
+    rank = {"open": 0, "dismissed": 1, "lapsed": 2}
     hidden_by: dict[str, str] = {}
     for row in asked:
         state = inquiry_state(
             row.start_date, statuses.get(row.locator), notes.get(row.locator), today
         )
         key = fold(row.display_name)
-        if state == "open" or (state == "dismissed" and key not in hidden_by):
+        if key not in hidden_by or rank[state] < rank[hidden_by[key]]:
             hidden_by[key] = state
 
     index = _customer_index(db)
@@ -359,7 +367,7 @@ def retention_view(
                 }
                 for row in sorted(other_bookings.get(key, []), key=lambda row: row.start_date)
             ],
-            # Lapsed requests for the target year, with the team's note.
+            # Requests for other months of the target year, with the team's note.
             "inquiries": [
                 {
                     "locator": row.locator, "start_date": row.start_date,
@@ -368,7 +376,7 @@ def retention_view(
                     "follow_kind": followup_kind(statuses.get(row.locator)),
                     "note": (notes.get(row.locator) or "").strip()[:INQUIRY_NOTE_MAX] or None,
                 }
-                for row in sorted(inquiries.get(key, []), key=lambda row: row.start_date)
+                for row in sorted(other_inquiries.get(key, []), key=lambda row: row.start_date)
             ],
             # Every counted stay, newest first, so the row can unfold its history.
             "history": [
@@ -409,6 +417,7 @@ def retention_view(
             "opt_in": sum(1 for item in items if item["email"] and item["email_opt_in"]),
             "open_inquiries": hidden["open"],
             "dismissed_inquiries": hidden["dismissed"],
+            "lapsed_inquiries": hidden["lapsed"],
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())

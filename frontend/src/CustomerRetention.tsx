@@ -43,6 +43,21 @@ function guestCount(count: number) {
   return count === 1 ? '1 huésped' : `${count} huéspedes`
 }
 
+type AskedSummary = Pick<RetentionResponse['summary'], 'open_inquiries' | 'dismissed_inquiries' | 'lapsed_inquiries'>
+
+function askedTotal(summary: AskedSummary) {
+  return summary.open_inquiries + summary.dismissed_inquiries + summary.lapsed_inquiries
+}
+
+function askedParts(summary: AskedSummary) {
+  const parts = [
+    summary.open_inquiries > 0 && `${summary.open_inquiries} en curso`,
+    summary.dismissed_inquiries > 0 && `${summary.dismissed_inquiries} desestimadas`,
+    summary.lapsed_inquiries > 0 && `${summary.lapsed_inquiries} con las fechas ya pasadas`,
+  ].filter(Boolean) as string[]
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}` : parts[0]
+}
+
 function shortDate(value: string) {
   return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T12:00:00Z`))
 }
@@ -257,7 +272,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
       <Metric label="Con email" value={data.summary.with_email} detail="Se les puede escribir" />
       <Metric label="Aceptan campañas" value={data.summary.opt_in} detail="Opt-in de newsletters" />
     </div>}
-    {data && data.has_snapshot && baseYears.length > 0 && data.summary.open_inquiries + data.summary.dismissed_inquiries > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">No se muestran {guestCount(data.summary.open_inquiries + data.summary.dismissed_inquiries)} que pidieron información para {periodFor(requested.from, requested.to, requested.target)}: {[data.summary.open_inquiries > 0 && `${data.summary.open_inquiries} en curso`, data.summary.dismissed_inquiries > 0 && `${data.summary.dismissed_inquiries} desestimadas`].filter(Boolean).join(' y ')}.</p>}
+    {data && data.has_snapshot && baseYears.length > 0 && askedTotal(data.summary) > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">No se muestran {guestCount(askedTotal(data.summary))} que ya pidieron información para {periodFor(requested.from, requested.to, requested.target)}: {askedParts(data.summary)}.</p>}
 
     {loading && !data && <div className="grid gap-2" role="status" aria-label="Cargando clientes a recuperar">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-20 w-full rounded-md" />)}</div>}
 
