@@ -666,6 +666,8 @@ class MailingCampaign(Base):
     ``filters`` keeps the retention filters the audience was built with, ``content`` the
     message per language ({"es": {"subject", "preheader", "headline", "body", "offer",
     "cta_label"}, ...}) and ``offer`` what every language shares (code, deadline, link).
+    ``windows`` lists the free dates on offer ([{"id", "start", "end", "label",
+    "source"}, ...]); each guest is shown the ones that suit them best.
     """
 
     __tablename__ = "mailing_campaigns"
@@ -675,6 +677,7 @@ class MailingCampaign(Base):
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
     content: Mapped[dict] = mapped_column(JSON, default=dict)
     offer: Mapped[dict] = mapped_column(JSON, default=dict)
+    windows: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     audience_built_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

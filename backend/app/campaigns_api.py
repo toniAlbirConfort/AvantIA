@@ -16,6 +16,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
+from app.campaign_windows import (
+    WindowError,
+    suggest_windows,
+    validate_windows,
+    window_availability,
+)
 from app.campaigns import (
     DEFAULT_CONTENT,
     EXCLUSION_REASONS,
@@ -35,7 +41,9 @@ from app.campaigns import (
     validate_content,
     validate_offer,
 )
+from app.config import get_settings
 from app.db import get_db
+from app.integrations import smtp_send_campaign_test
 from app.models import AuditEvent, MailingCampaign, MailingRecipient, User
 
 router = APIRouter()
@@ -63,6 +71,7 @@ class CampaignPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     content: dict[str, dict[str, str]] | None = None
     offer: dict[str, str] | None = None
+    windows: list[dict[str, str]] | None = Field(default=None, max_length=50)
 
 
 class RecipientPatch(BaseModel):
@@ -76,6 +85,18 @@ def _campaign(db: Session, campaign_id: int) -> MailingCampaign:
     return campaign
 
 
+def _window_status(db: Session, windows: list[dict]) -> list[dict]:
+    availability = window_availability(db, windows)
+    return [
+        {
+            **item,
+            "free_units": len(availability.get(item["id"], {}).get("free", ())),
+            "units": availability.get(item["id"], {}).get("units", 0),
+        }
+        for item in windows
+    ]
+
+
 def _detail(db: Session, campaign: MailingCampaign) -> dict:
     author = db.get(User, campaign.created_by_id) if campaign.created_by_id else None
     return {
@@ -85,12 +106,14 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "filters": campaign.filters,
         "content": campaign.content,
         "offer": campaign.offer,
+        "windows": _window_status(db, list(campaign.windows or [])),
         "created_by": author.username if author else None,
         "created_at": campaign.created_at,
         "updated_at": campaign.updated_at,
         "audience_built_at": campaign.audience_built_at,
         "audience": audience_summary(db, campaign),
         "sender": sender(),
+        "test_to": get_settings().campaign_test_to,
         "languages": [{"code": code, "label": LANGUAGE_NAMES[code]} for code in LANGUAGES],
         "fallback_language": FALLBACK_LANGUAGE,
         "variables": [{"name": name, "label": label} for name, label in VARIABLES.items()],
@@ -143,7 +166,8 @@ def create_campaign(payload: CampaignIn, db: Db, user: Operator) -> dict:
         status="draft",
         filters=filters,
         content={code: dict(fields) for code, fields in DEFAULT_CONTENT.items()},
-        offer=default_offer(filters["target_year"]),
+        offer=default_offer(),
+        windows=[],
         created_by_id=user.id,
     )
     db.add(campaign)
@@ -173,7 +197,9 @@ def update_campaign(campaign_id: int, payload: CampaignPatch, db: Db, user: Oper
             campaign.content = validate_content(payload.content)
         if payload.offer is not None:
             campaign.offer = validate_offer(payload.offer)
-    except CampaignError as exc:
+        if payload.windows is not None:
+            campaign.windows = validate_windows(payload.windows)
+    except (CampaignError, WindowError) as exc:
         raise HTTPException(400, str(exc)) from exc
     campaign.updated_at = datetime.now(UTC)
     _audit(db, user, "campaign.updated", campaign)
@@ -202,6 +228,22 @@ def delete_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
     db.delete(campaign)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/api/campaigns/{campaign_id}/windows/suggestions")
+def window_suggestions(campaign_id: int, db: Db, user: Operator) -> dict:
+    """Weeks of the target year with free apartments, within the campaign's months."""
+    campaign = _campaign(db, campaign_id)
+    filters = campaign.filters or {}
+    month_from, month_to = filters.get("month_from"), filters.get("month_to")
+    months = None
+    if month_from and month_to:
+        months = (
+            set(range(month_from, month_to + 1)) if month_from <= month_to
+            else set(range(month_from, 13)) | set(range(1, month_to + 1))
+        )
+    return suggest_windows(db, int(filters.get("target_year") or date.today().year),
+                           months=months)
 
 
 def _recipient_view(row: MailingRecipient) -> dict:
@@ -294,8 +336,9 @@ def preview_campaign(
             raise HTTPException(404, "Destinatario no encontrado")
     elif language not in LANGUAGES:
         raise HTTPException(400, "Idioma no admitido")
+    availability = window_availability(db, list(campaign.windows or []))
     try:
-        return render(campaign, language=language, recipient=recipient)
+        return render(campaign, language=language, recipient=recipient, availability=availability)
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -305,6 +348,7 @@ class PreviewIn(BaseModel):
 
     content: dict[str, dict[str, str]]
     offer: dict[str, str]
+    windows: list[dict[str, str]] = Field(default_factory=list, max_length=50)
     language: str = Field(default=FALLBACK_LANGUAGE, max_length=10)
     recipient_id: int | None = None
 
@@ -316,8 +360,41 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
         draft = MailingCampaign(
             id=campaign.id, name=campaign.name,
             content=validate_content(payload.content), offer=validate_offer(payload.offer),
+            windows=validate_windows(payload.windows),
+        )
+    except (CampaignError, WindowError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    recipient = None
+    if payload.recipient_id is not None:
+        recipient = db.get(MailingRecipient, payload.recipient_id)
+        if recipient is None or recipient.campaign_id != campaign.id:
+            raise HTTPException(404, "Destinatario no encontrado")
+    elif payload.language not in LANGUAGES:
+        raise HTTPException(400, "Idioma no admitido")
+    availability = window_availability(db, draft.windows)
+    try:
+        return render(
+            draft, language=payload.language, recipient=recipient, availability=availability
         )
     except CampaignError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class TestSendIn(PreviewIn):
+    to: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/api/campaigns/{campaign_id}/test-send")
+def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> dict:
+    """Send the email shown in the preview to an internal address, marked as a test."""
+    campaign = _campaign(db, campaign_id)
+    try:
+        draft = MailingCampaign(
+            id=campaign.id, name=campaign.name,
+            content=validate_content(payload.content), offer=validate_offer(payload.offer),
+            windows=validate_windows(payload.windows),
+        )
+    except (CampaignError, WindowError) as exc:
         raise HTTPException(400, str(exc)) from exc
     recipient = None
     if payload.recipient_id is not None:
@@ -327,9 +404,25 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
     elif payload.language not in LANGUAGES:
         raise HTTPException(400, "Idioma no admitido")
     try:
-        return render(draft, language=payload.language, recipient=recipient)
+        email = render(
+            draft, language=payload.language, recipient=recipient,
+            availability=window_availability(db, draft.windows), test=True,
+        )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
+    subject = f"[PRUEBA] {email['subject']}"
+    try:
+        smtp_send_campaign_test(
+            to=payload.to, subject=subject, text=email["text"], html_body=email["html"]
+        )
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(502, "El servidor de correo no aceptó el envío") from exc
+    _audit(db, user, "campaign.test_sent", campaign, to=payload.to,
+           recipient_id=payload.recipient_id, language=email["language"])
+    db.commit()
+    return {"ok": True, "to": payload.to, "subject": subject, "language": email["language"]}
 
 
 def _recipient_by_token(db: Session, token: str) -> MailingRecipient | None:

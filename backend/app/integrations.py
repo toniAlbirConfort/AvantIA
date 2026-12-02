@@ -170,6 +170,31 @@ def smtp_send_internal_alert(*, to: str, subject: str, text: str) -> None:
     _deliver(message)
 
 
+def smtp_send_campaign_test(*, to: str, subject: str, text: str, html_body: str) -> None:
+    """A campaign email sent to the team to check it, allowed under READ_ONLY_MODE.
+
+    It never reaches customers: every recipient must belong to INTERNAL_SENDER_DOMAINS.
+    """
+    settings = get_settings()
+    if not settings.smtp_host or not settings.smtp_from:
+        raise RuntimeError("SMTP no configurado")
+    try:
+        recipients = internal_addresses(to)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "Las pruebas solo se envían a direcciones internas de la empresa"
+        ) from exc
+    if not recipients:
+        raise RuntimeError("Indica la dirección de prueba")
+    message = build_email(
+        to=", ".join(recipients), subject=subject, text=text,
+        message_id=make_msgid("avantia"), html_body=html_body, html_document=True,
+    )
+    message["Date"] = formatdate(localtime=True)
+    message["X-AvantIA-Test"] = "campaign"
+    _deliver(message)
+
+
 DATA_IMAGE = re.compile(
     r"""src=(["'])data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=\s]+)\1""", re.I
 )
@@ -212,7 +237,9 @@ def build_email(
     html_body: str | None = None,
     in_reply_to: str | None = None,
     references: str | None = None,
+    html_document: bool = False,
 ) -> EmailMessage:
+    """``html_document`` means ``html_body`` is already a whole HTML document."""
     message = EmailMessage()
     message["From"] = from_header()
     message["To"] = to
@@ -228,6 +255,7 @@ def build_email(
     if html_body:
         html_body, images = _inline_images(html_body)
         message.add_alternative(
+            html_body if html_document else
             '<!doctype html><html><body style="font-family: Arial, Helvetica, sans-serif; '
             f'font-size: 14px">{html_body}</body></html>',
             subtype="html",
