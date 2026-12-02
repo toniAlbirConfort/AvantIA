@@ -10,7 +10,15 @@ from app.auth import hasher
 from app.config import get_settings
 from app.db import get_db
 from app.main import app
-from app.models import AuditEvent, Customer, ImportBatch, ReservationSnapshot, User
+from app.models import (
+    AuditEvent,
+    Customer,
+    ImportBatch,
+    ReservationDetail,
+    ReservationFollowup,
+    ReservationSnapshot,
+    User,
+)
 from app.retention import retention_csv, retention_view
 
 TARGET = 2026
@@ -94,7 +102,9 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert by_name["mar sol"]["match"] == "ambiguous"
     assert by_name["mar sol"]["candidates"] == 2 and by_name["mar sol"]["email"] is None
     assert by_name["toni vuelve"]["match"] == "none"
-    assert result["summary"] == {"guests": 3, "linked": 1, "with_email": 1, "opt_in": 1}
+    assert result["summary"] == {
+        "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
+    }
 
 
 def test_filters(data):
@@ -124,7 +134,7 @@ def test_csv_is_excel_friendly(data):
     content = retention_csv(items)
     assert content.startswith("﻿Huésped;Años;Estancias")
     assert "Ana Garcia;2023, 2025;2;8;800,00;01/08/2025;" in content
-    assert content.rstrip().endswith(";ana@example.test;;;;Sí")
+    assert content.rstrip().endswith(";ana@example.test;;;;Sí;")
 
 
 def test_api_and_audited_export(data, monkeypatch):
@@ -262,3 +272,67 @@ def test_refused_consent_wins_for_the_same_email(db):
     ana = retention_view(db, target_year=TARGET)["items"][0]
     assert ana["match"] == "exact" and ana["records"] == 2
     assert ana["email_opt_in"] is False
+
+
+TODAY = date(TARGET, 12, 2)
+
+
+@pytest.fixture
+def asked(db):
+    stays(
+        db,
+        # Carol asked for Christmas; the team dismissed it (they went elsewhere).
+        ("Carol Hadley", date(2025, 12, 20), "paid", "Albir Confort"),
+        ("Carol Hadley", date(TARGET, 12, 23), "inquiry", "Albir Confort", date(TARGET, 9, 15)),
+        # Geirid's request is still being worked on -> not one to win back.
+        ("Geirid Haugli", date(2024, 6, 1), "paid", "Albir Confort"),
+        ("Geirid Haugli", date(TARGET, 12, 20), "inquiry", "Albir Confort", date(TARGET, 11, 30)),
+        # Hugo's request was not read yet and has no note -> treated as open.
+        ("Hugo Lago", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Hugo Lago", date(TARGET, 12, 22), "inquiry", "Albir Confort", date(TARGET, 11, 1)),
+        # Iris was not read yet but the team noted it as dismissed.
+        ("Iris Mar", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Iris Mar", date(TARGET, 12, 24), "inquiry", "Albir Confort", date(TARGET, 11, 1)),
+        # Jon asked for dates already gone: a lost lead whatever its status.
+        ("Jon Gil", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Jon Gil", date(TARGET, 3, 1), "inquiry", "Albir Confort", date(TARGET, 2, 1)),
+        # Kai asked this year for next year and it is still open.
+        ("Kai Sol", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Kai Sol", date(TARGET + 1, 5, 1), "inquiry", "Albir Confort", date(TARGET, 10, 1)),
+    )
+    db.add_all([
+        ReservationFollowup(locator="L-1", status="Desestimado - sin seguimiento"),
+        ReservationFollowup(locator="L-3", status="Para revisar (acción pendiente)"),
+        ReservationFollowup(locator="L-9", status="Para revisar (acción pendiente)"),
+        ReservationFollowup(locator="L-11", status="Para revisar (acción pendiente)"),
+        ReservationDetail(locator="L-1", comments="AL FINAL SE VAN A CALPE. EP"),
+        ReservationDetail(locator="L-7", comments="15.11 DESESTIMADA sin respuesta"),
+    ])
+    db.commit()
+    return db
+
+
+def test_information_requests_this_year(asked):
+    result = retention_view(asked, target_year=TARGET, today=TODAY)
+    by_name = {item["key"]: item for item in result["items"]}
+    assert set(by_name) == {"carol hadley", "iris mar", "jon gil"}
+    assert result["summary"]["open_inquiries"] == 3  # Geirid, Hugo, Kai
+
+    assert by_name["carol hadley"]["inquiries"] == [{
+        "locator": "L-1", "start_date": date(TARGET, 12, 23), "end_date": date(TARGET, 12, 27),
+        "created_on": date(TARGET, 9, 15), "follow_status": "Desestimado - sin seguimiento",
+        "follow_kind": "dismissed", "note": "AL FINAL SE VAN A CALPE. EP",
+    }]
+    assert by_name["iris mar"]["inquiries"][0]["follow_kind"] is None
+    assert by_name["jon gil"]["inquiries"][0]["follow_kind"] == "pending"
+    assert "Desestimado - sin seguimiento · AL FINAL SE VAN A CALPE" in retention_csv(
+        result["items"]
+    )
+
+
+def test_requests_outside_the_month_range_do_not_hide(asked):
+    # Only May-June stays: none of the requests falls in range.
+    result = retention_view(asked, target_year=TARGET, today=TODAY, month_from=5, month_to=6)
+    keys = {item["key"] for item in result["items"]}
+    assert {"hugo lago", "geirid haugli", "iris mar", "jon gil", "kai sol"} == keys
+    assert result["summary"]["open_inquiries"] == 0
