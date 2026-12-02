@@ -216,6 +216,11 @@ export type RetentionGuest = {
   country: string | null; email_opt_in: boolean | null
   history: RetentionStay[]
   target_bookings: { locator: string; start_date: string; end_date: string; status: string }[]
+  inquiries: RetentionInquiry[]
+}
+export type RetentionInquiry = {
+  locator: string; start_date: string; end_date: string; created_on: string | null
+  follow_status: string | null; follow_kind: 'dismissed' | 'pending' | 'other' | null; note: string | null
 }
 export type RetentionStay = {
   locator: string; start_date: string; end_date: string; nights: number; guests: number
@@ -225,7 +230,7 @@ export type RetentionStay = {
 export type RetentionResponse = {
   items: RetentionGuest[]; total: number; offset: number; limit: number; has_snapshot: boolean
   target_year: number; base_years: number[]; channels: string[]
-  summary: { guests: number; linked: number; with_email: number; opt_in: number }
+  summary: { guests: number; linked: number; with_email: number; opt_in: number; open_inquiries: number }
   years_available: { year: number; reservations: number }[]
   months: [number, number] | null
 }

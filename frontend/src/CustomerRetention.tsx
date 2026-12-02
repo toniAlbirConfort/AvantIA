@@ -253,6 +253,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
       <Metric label="Con email" value={data.summary.with_email} detail="Se les puede escribir" />
       <Metric label="Aceptan campañas" value={data.summary.opt_in} detail="Opt-in de newsletters" />
     </div>}
+    {data && data.has_snapshot && baseYears.length > 0 && data.summary.open_inquiries > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">No se muestran {data.summary.open_inquiries === 1 ? '1 huésped' : `${data.summary.open_inquiries} huéspedes`} con una petición de información en curso para {periodFor(requested.from, requested.to, requested.target)}.</p>}
 
     {loading && !data && <div className="grid gap-2" role="status" aria-label="Cargando clientes a recuperar">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-20 w-full rounded-md" />)}</div>}
 
@@ -276,6 +277,11 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
               <strong className="truncate text-sm font-semibold" title={item.display_name}>{item.display_name}</strong>
               <span className="flex flex-wrap gap-1">{item.years.map(year => <Badge key={year} className="bg-muted font-medium text-muted-foreground">{year}</Badge>)}</span>
               {item.target_bookings.length > 0 && <span className="text-xs text-info-ink">Ya tiene reserva en {requested.target}: {item.target_bookings.map(booking => shortDate(booking.start_date)).join(', ')}</span>}
+              {item.inquiries.map(inquiry => <span key={inquiry.locator} className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                <Badge className="bg-warning-bg text-warning-ink">Pidió información</Badge>
+                <span>{shortDate(inquiry.start_date)} · {inquiry.follow_status || 'Seguimiento aún sin leer'}</span>
+                {inquiry.note && <span className="max-w-full truncate" title={inquiry.note}>· «{inquiry.note}»</span>}
+              </span>)}
             </span>
             <span className="text-sm"><span className="text-muted-foreground xl:hidden">Historial: </span><span className="tabular-nums">{item.stays} {item.stays === 1 ? 'estancia' : 'estancias'} · {item.nights} noches</span><small className="block text-xs text-muted-foreground tabular-nums">{euros.format(Number(item.total))}</small></span>
             <span className="min-w-0 text-sm"><span className="text-muted-foreground xl:hidden">Última estancia: </span>{shortDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.property_name || undefined}>{item.property_name || '—'} · {item.last_locator}</small></span>

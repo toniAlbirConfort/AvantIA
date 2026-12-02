@@ -8,6 +8,10 @@ same phone with one name contained in the other (Avantio often holds a direct re
 and a Booking one for the same guest). The link quality travels with every row so
 nobody contacts the wrong person: ``exact`` (one person, perhaps several records),
 ``ambiguous`` (several people) or ``none``.
+
+Information requests for the target year count too (app.followups): one still being
+worked on hides the guest, who is already talking to us; a dismissed or lapsed one keeps
+the guest on the list with the request and the team's note, so the offer can build on it.
 """
 
 from __future__ import annotations
@@ -26,7 +30,8 @@ from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, channel_of
 from app.customers import fold, is_ota_email
-from app.models import Customer, PropertySnapshot
+from app.followups import followup_kind, followups_for, inquiry_is_open
+from app.models import Customer, PropertySnapshot, ReservationDetail
 from app.planning import consolidated_reservations, latest_source_batch
 
 # Any of these in the target year means the guest has already booked again.
@@ -35,6 +40,7 @@ PLACEHOLDER_NAMES = {"huesped sin nombre", "no disponible", "uso de propietario"
 CHANNELS = ("Directo", "Booking", "Expedia / Hotelbeds", "Airbnb", "Agencias y otros")
 CONTACT_FILTERS = ("any", "email", "phone", "opt_in")
 MAX_BASE_YEARS = 12
+INQUIRY_NOTE_MAX = 200
 
 
 def _document_key(value: str | None) -> str | None:
@@ -207,9 +213,11 @@ def retention_view(
     month_to: int | None = None,
     offset: int = 0,
     limit: int = 50,
+    today: date | None = None,
 ) -> dict:
     months = month_span(month_from, month_to)
-    target = target_year or date.today().year
+    today = today or date.today()
+    target = target_year or today.year
     years = sorted(set(base_years or range(target - 3, target)))
     if not years or any(year >= target for year in years):
         raise ValueError("Los años de referencia deben ser anteriores al año objetivo")
@@ -223,7 +231,9 @@ def retention_view(
     empty = {
         "items": [], "total": 0, "offset": offset, "limit": limit, "has_snapshot": False,
         "target_year": target, "base_years": years, "channels": list(CHANNELS),
-        "summary": {"guests": 0, "linked": 0, "with_email": 0, "opt_in": 0},
+        "summary": {
+            "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
+        },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
     }
@@ -239,6 +249,8 @@ def retention_view(
     # Active bookings (pre-reservations included) per arrival year, so the view can
     # show which years have data, future ones too.
     per_year: Counter[int] = Counter()
+    # Information requests for the target year (or later ones asked this year).
+    inquiries: dict[str, list] = defaultdict(list)
 
     def in_months(day: date) -> bool:
         return months is None or day.month in months
@@ -248,6 +260,14 @@ def retention_view(
         if not key or key in PLACEHOLDER_NAMES:
             continue
         active = row.status in ACTIVE_STATUSES
+        if row.status == "inquiry" and (
+            (row.start_date.year == target and in_months(row.start_date))
+            or (
+                months is None and row.start_date.year > target
+                and row.created_on and row.created_on.year == target
+            )
+        ):
+            inquiries[key].append(row)
         if active and in_months(row.start_date):
             per_year[row.start_date.year] += 1
         if active and row.start_date.year == target:
@@ -270,9 +290,22 @@ def retention_view(
             .where(PropertySnapshot.batch_id == property_batch.id)
         ).all()
     )
+    asked = [row for key, rows in inquiries.items() if key in stays for row in rows]
+    locators = {row.locator for row in asked}
+    statuses = followups_for(db, locators)
+    notes = {} if not locators else dict(db.execute(
+        select(ReservationDetail.locator, ReservationDetail.comments)
+        .where(ReservationDetail.locator.in_(locators))
+    ).all())
+    open_inquiry = {
+        fold(row.display_name) for row in asked
+        if inquiry_is_open(row.start_date, statuses.get(row.locator), notes.get(row.locator), today)
+    }
+
     index = _customer_index(db)
     needle = fold(q)
     items = []
+    open_inquiries = 0
     for key, rows in stays.items():
         if key in returning or len(rows) < min_stays:
             continue
@@ -289,6 +322,9 @@ def retention_view(
         if contact == "phone" and not customer.get("phone"):
             continue
         if contact == "opt_in" and not (customer.get("email") and customer.get("email_opt_in")):
+            continue
+        if key in open_inquiry:
+            open_inquiries += 1
             continue
         latest = max(rows, key=lambda row: row.start_date)
         main_property = _mode([row.property_id for row in rows])
@@ -314,6 +350,17 @@ def retention_view(
                     "end_date": row.end_date, "status": row.status,
                 }
                 for row in sorted(other_bookings.get(key, []), key=lambda row: row.start_date)
+            ],
+            # Dismissed or lapsed requests for the target year, with the team's note.
+            "inquiries": [
+                {
+                    "locator": row.locator, "start_date": row.start_date,
+                    "end_date": row.end_date, "created_on": row.created_on,
+                    "follow_status": statuses.get(row.locator),
+                    "follow_kind": followup_kind(statuses.get(row.locator)),
+                    "note": (notes.get(row.locator) or "").strip()[:INQUIRY_NOTE_MAX] or None,
+                }
+                for row in sorted(inquiries.get(key, []), key=lambda row: row.start_date)
             ],
             # Every counted stay, newest first, so the row can unfold its history.
             "history": [
@@ -352,6 +399,7 @@ def retention_view(
             "linked": sum(1 for item in items if item["match"] == "exact"),
             "with_email": sum(1 for item in items if item["email"]),
             "opt_in": sum(1 for item in items if item["email"] and item["email_opt_in"]),
+            "open_inquiries": open_inquiries,
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())
@@ -367,6 +415,7 @@ CSV_COLUMNS = (
     ("Alojamiento habitual", "property_name"), ("Enlace con ficha", "match"),
     ("Id cliente", "avantio_id"), ("E-mail", "email"), ("Teléfono", "phone"),
     ("Idioma", "language"), ("País", "country"), ("Newsletters", "email_opt_in"),
+    ("Petición de información", "inquiries"),
 )
 
 
@@ -381,6 +430,14 @@ def retention_csv(items: list[dict]) -> str:
             value = item[field]
             if field == "years":
                 value = ", ".join(str(year) for year in value)
+            elif field == "inquiries":
+                value = " | ".join(
+                    " · ".join(part for part in (
+                        inquiry["start_date"].strftime("%d/%m/%Y"),
+                        inquiry["follow_status"], inquiry["note"],
+                    ) if part)
+                    for inquiry in value
+                )
             elif field == "match":
                 value = MATCH_LABELS[value]
             elif field == "email_opt_in":
