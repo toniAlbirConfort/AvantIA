@@ -9,9 +9,11 @@ Campaigns offer availability, not discounts: each email lists the free date wind
 that suit the guest best (see app/campaign_windows.py). The discount box only shows
 when the operator fills it in.
 
-Only guests linked to one customer card, with their own email address and consent to
-receive offers (``email_opt_in``) are included. Addresses on the suppression list never
-are, whatever Avantio says later. Each email recalls the guest's last stay: its month
+Every guest linked to one customer card with their own email address is included,
+whatever the Avantio "Newsletters" flag says (``email_opt_in``, kept in each
+recipient's data): the business counts them all as reachable. Every email carries an
+unsubscribe link, and addresses on the suppression list are never included, whatever
+Avantio says later. Each email recalls the guest's last stay: its month
 and its apartment.
 """
 
@@ -59,7 +61,6 @@ EXCLUSION_REASONS = {
     "ambiguous": "Varias fichas con ese nombre",
     "no_email": "Sin email",
     "ota_email": "Email de portal (Booking, Airbnb…)",
-    "no_opt_in": "No acepta campañas",
     "suppressed": "Se dio de baja",
     "duplicate_email": "Email repetido en la campaña",
     "manual": "Excluido por el operador",
@@ -115,8 +116,8 @@ CHROME = {
         "code": "Código",
         "valid_until": "Válido para reservas hechas hasta el {date}.",
         "signature": "Un saludo,\nEl equipo de {company}",
-        "reason": "Recibes este correo porque te alojaste con nosotros y aceptaste recibir "
-                  "nuestras ofertas.",
+        "reason": "Recibes este correo porque te alojaste con nosotros. Si no quieres recibir "
+                  "más ofertas, puedes darte de baja cuando quieras.",
         "unsubscribe": "Darme de baja",
         "unsubscribe_question": "¿Quieres dejar de recibir nuestras ofertas por email?",
         "unsubscribe_button": "Confirmar la baja",
@@ -130,8 +131,8 @@ CHROME = {
         "code": "Code",
         "valid_until": "Valid for bookings made until {date}.",
         "signature": "Kind regards,\nThe {company} team",
-        "reason": "You are receiving this email because you stayed with us and agreed to "
-                  "receive our offers.",
+        "reason": "You are receiving this email because you stayed with us. If you would "
+                  "rather not receive our offers, you can unsubscribe at any time.",
         "unsubscribe": "Unsubscribe",
         "unsubscribe_question": "Would you like to stop receiving our offers by email?",
         "unsubscribe_button": "Confirm unsubscribe",
@@ -145,8 +146,9 @@ CHROME = {
         "code": "Code",
         "valid_until": "Valable pour les réservations effectuées jusqu’au {date}.",
         "signature": "Bien cordialement,\nL’équipe {company}",
-        "reason": "Vous recevez cet e-mail car vous avez séjourné chez nous et accepté de "
-                  "recevoir nos offres.",
+        "reason": "Vous recevez cet e-mail car vous avez séjourné chez nous. Si vous ne "
+                  "souhaitez plus recevoir nos offres, vous pouvez vous désabonner à tout "
+                  "moment.",
         "unsubscribe": "Se désabonner",
         "unsubscribe_question": "Vous ne souhaitez plus recevoir nos offres par e-mail ?",
         "unsubscribe_button": "Confirmer le désabonnement",
@@ -161,8 +163,8 @@ CHROME = {
         "code": "Code",
         "valid_until": "Gültig für Buchungen bis zum {date}.",
         "signature": "Herzliche Grüße\nIhr Team von {company}",
-        "reason": "Sie erhalten diese E-Mail, weil Sie bei uns zu Gast waren und dem Erhalt "
-                  "unserer Angebote zugestimmt haben.",
+        "reason": "Sie erhalten diese E-Mail, weil Sie bei uns zu Gast waren. Wenn Sie keine "
+                  "Angebote mehr erhalten möchten, können Sie sich jederzeit abmelden.",
         "unsubscribe": "Abmelden",
         "unsubscribe_question": "Möchten Sie unsere Angebote nicht mehr per E-Mail erhalten?",
         "unsubscribe_button": "Abmeldung bestätigen",
@@ -177,8 +179,8 @@ CHROME = {
         "code": "Code",
         "valid_until": "Geldig voor boekingen tot en met {date}.",
         "signature": "Met vriendelijke groet,\nHet team van {company}",
-        "reason": "U ontvangt deze e-mail omdat u bij ons heeft verbleven en heeft ingestemd "
-                  "met het ontvangen van onze aanbiedingen.",
+        "reason": "U ontvangt deze e-mail omdat u bij ons heeft verbleven. Wilt u geen "
+                  "aanbiedingen meer ontvangen, dan kunt u zich op elk moment afmelden.",
         "unsubscribe": "Afmelden",
         "unsubscribe_question": "Wilt u onze aanbiedingen niet meer per e-mail ontvangen?",
         "unsubscribe_button": "Afmelding bevestigen",
@@ -193,8 +195,8 @@ CHROME = {
         "code": "Kode",
         "valid_until": "Gjelder for bestillinger gjort innen {date}.",
         "signature": "Vennlig hilsen\n{company}",
-        "reason": "Du får denne e-posten fordi du har bodd hos oss og har samtykket til å "
-                  "motta tilbudene våre.",
+        "reason": "Du får denne e-posten fordi du har bodd hos oss. Vil du ikke lenger motta "
+                  "tilbud, kan du når som helst melde deg av.",
         "unsubscribe": "Meld deg av",
         "unsubscribe_question": "Vil du slutte å motta tilbudene våre på e-post?",
         "unsubscribe_button": "Bekreft avmelding",
@@ -454,8 +456,6 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
             reason = "no_email"
         elif is_ota_email(email):
             reason = "ota_email"
-        elif not item.get("email_opt_in"):
-            reason = "no_opt_in"
         elif email in suppressed:
             reason = "suppressed"
         elif email in seen:
@@ -496,6 +496,8 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
                 "months": sorted({stay["start_date"].month for stay in stays}),
                 "channel": item.get("channel"),
                 "country": item.get("country"),
+                # The Avantio "Newsletters" flag, kept for the record; it no longer excludes.
+                "email_opt_in": bool(item.get("email_opt_in")),
                 "language_known": language is not None,
             },
             status="included" if reason is None else "excluded",

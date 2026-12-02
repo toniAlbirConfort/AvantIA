@@ -128,9 +128,9 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     body = response.json()
     audience = body["audience"]
     assert audience["candidates"] == 8
-    assert audience["included"] == 4  # Ana, Jan, Ola and Old Timer
+    assert audience["included"] == 5  # Ana, Jan, Tom, Ola and Old Timer
     reasons = {item["reason"]: item["count"] for item in audience["reasons"]}
-    assert reasons == {"no_match": 1, "ambiguous": 1, "ota_email": 1, "no_opt_in": 1}
+    assert reasons == {"no_match": 1, "ambiguous": 1, "ota_email": 1}
     rows = {
         row.display_name: row for row in data.scalars(select(MailingRecipient))
     }
@@ -138,6 +138,10 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     assert rows["Ana García"].language == "es"
     assert rows["Ana García"].first_name == "Ana"
     assert rows["Ana García"].data["stays"] == 3
+    # Without "Newsletters" in Avantio the guest is still written to; the flag is kept.
+    assert rows["Tom Smith"].status == "included"
+    assert rows["Tom Smith"].data["email_opt_in"] is False
+    assert rows["Ana García"].data["email_opt_in"] is True
     assert rows["Ana García"].data["months"] == [7, 8]
     assert rows["Ana García"].data["property_id"] == "P1"
     # However long ago they came, the email recalls their last stay and its apartment.
@@ -165,13 +169,13 @@ def test_manual_exclusion_survives_rebuild_and_suppression_applies(client, data)
     response = client.patch(
         f"/api/campaigns/{campaign['id']}/recipients/{jan.id}", json={"excluded": True}
     )
-    assert response.json()["audience"]["included"] == 3
+    assert response.json()["audience"]["included"] == 4
     data.add(MailingSuppression(email="ana@example.test", reason="unsubscribe"))
     data.commit()
     rebuilt = client.post(f"/api/campaigns/{campaign['id']}/audience").json()["audience"]
     reasons = {item["reason"]: item["count"] for item in rebuilt["reasons"]}
     assert reasons["manual"] == 1 and reasons["suppressed"] == 1
-    assert rebuilt["included"] == 2
+    assert rebuilt["included"] == 3
     # A legal exclusion cannot be undone from the screen.
     ana = data.scalar(select(MailingRecipient).where(
         MailingRecipient.display_name == "Ana García"
