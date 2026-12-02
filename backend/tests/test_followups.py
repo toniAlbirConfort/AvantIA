@@ -8,7 +8,7 @@ from app.avantio_followup_fetch import _queue, decode_page, parse_followup
 from app.followups import (
     followup_kind,
     followup_queue,
-    inquiry_is_open,
+    inquiry_state,
     record_id,
     store_followups,
 )
@@ -27,14 +27,17 @@ def test_record_id_and_kind():
     assert followup_kind("") is None and followup_kind(None) is None
 
 
-def test_inquiry_is_open():
-    future = date(2026, 12, 20)
-    assert inquiry_is_open(future, "Para revisar (acción pendiente)", None, TODAY)
-    assert not inquiry_is_open(future, "Desestimado - sin seguimiento", None, TODAY)
-    assert not inquiry_is_open(date(2026, 11, 1), "Para revisar (acción pendiente)", None, TODAY)
+def test_inquiry_state():
+    future, past = date(2026, 12, 20), date(2026, 11, 1)
+    assert inquiry_state(future, "Para revisar (acción pendiente)", None, TODAY) == "open"
+    assert inquiry_state(future, "Desestimado - sin seguimiento", None, TODAY) == "dismissed"
+    assert inquiry_state(past, "Desestimado - sin seguimiento", None, TODAY) == "dismissed"
+    assert inquiry_state(past, "Para revisar (acción pendiente)", None, TODAY) == "lapsed"
     # Not read yet: the team's note decides.
-    assert inquiry_is_open(future, None, "quieren planta baja", TODAY)
-    assert not inquiry_is_open(future, None, "06.10.20 DESESTIMADA", TODAY)
+    assert inquiry_state(future, None, "quieren planta baja", TODAY) == "open"
+    assert inquiry_state(past, None, "06.10.20 DESESTIMADA", TODAY) == "dismissed"
+    # A read status wins over the note.
+    assert inquiry_state(future, "Para revisar", "DESESTIMADA", TODAY) == "open"
 
 
 def test_parse_followup():

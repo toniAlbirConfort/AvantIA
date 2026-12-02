@@ -39,6 +39,10 @@ function periodFor(from: number, to: number, year: number) {
   return `${from === to ? monthName(from) : `${monthName(from)}–${monthName(to)}`} de ${year}`
 }
 
+function guestCount(count: number) {
+  return count === 1 ? '1 huésped' : `${count} huéspedes`
+}
+
 function shortDate(value: string) {
   return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T12:00:00Z`))
 }
@@ -253,7 +257,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
       <Metric label="Con email" value={data.summary.with_email} detail="Se les puede escribir" />
       <Metric label="Aceptan campañas" value={data.summary.opt_in} detail="Opt-in de newsletters" />
     </div>}
-    {data && data.has_snapshot && baseYears.length > 0 && data.summary.open_inquiries > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">No se muestran {data.summary.open_inquiries === 1 ? '1 huésped' : `${data.summary.open_inquiries} huéspedes`} con una petición de información en curso para {periodFor(requested.from, requested.to, requested.target)}.</p>}
+    {data && data.has_snapshot && baseYears.length > 0 && data.summary.open_inquiries + data.summary.dismissed_inquiries > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">No se muestran {guestCount(data.summary.open_inquiries + data.summary.dismissed_inquiries)} que pidieron información para {periodFor(requested.from, requested.to, requested.target)}: {[data.summary.open_inquiries > 0 && `${data.summary.open_inquiries} en curso`, data.summary.dismissed_inquiries > 0 && `${data.summary.dismissed_inquiries} desestimadas`].filter(Boolean).join(' y ')}.</p>}
 
     {loading && !data && <div className="grid gap-2" role="status" aria-label="Cargando clientes a recuperar">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-20 w-full rounded-md" />)}</div>}
 

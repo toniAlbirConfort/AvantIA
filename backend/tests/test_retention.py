@@ -104,6 +104,7 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert by_name["toni vuelve"]["match"] == "none"
     assert result["summary"] == {
         "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
+        "dismissed_inquiries": 0,
     }
 
 
@@ -315,19 +316,20 @@ def asked(db):
 def test_information_requests_this_year(asked):
     result = retention_view(asked, target_year=TARGET, today=TODAY)
     by_name = {item["key"]: item for item in result["items"]}
-    assert set(by_name) == {"carol hadley", "iris mar", "jon gil"}
+    # Only Jon's request lapsed without being dismissed: he stays, with his request.
+    assert set(by_name) == {"jon gil"}
     assert result["summary"]["open_inquiries"] == 3  # Geirid, Hugo, Kai
-
-    assert by_name["carol hadley"]["inquiries"] == [{
-        "locator": "L-1", "start_date": date(TARGET, 12, 23), "end_date": date(TARGET, 12, 27),
-        "created_on": date(TARGET, 9, 15), "follow_status": "Desestimado - sin seguimiento",
-        "follow_kind": "dismissed", "note": "AL FINAL SE VAN A CALPE. EP",
+    assert result["summary"]["dismissed_inquiries"] == 2  # Carol by status, Iris by note
+    assert by_name["jon gil"]["inquiries"] == [{
+        "locator": "L-9", "start_date": date(TARGET, 3, 1), "end_date": date(TARGET, 3, 5),
+        "created_on": date(TARGET, 2, 1), "follow_status": "Para revisar (acción pendiente)",
+        "follow_kind": "pending", "note": None,
     }]
-    assert by_name["iris mar"]["inquiries"][0]["follow_kind"] is None
-    assert by_name["jon gil"]["inquiries"][0]["follow_kind"] == "pending"
-    assert "Desestimado - sin seguimiento · AL FINAL SE VAN A CALPE" in retention_csv(
-        result["items"]
-    )
+    assert "01/03/2026 · Para revisar (acción pendiente)" in retention_csv(result["items"])
+
+    # Requests only count for their own year: next year Carol is one to win back again.
+    later = retention_view(asked, target_year=TARGET + 1, today=TODAY)
+    assert "carol hadley" in {item["key"] for item in later["items"]}
 
 
 def test_requests_outside_the_month_range_do_not_hide(asked):
