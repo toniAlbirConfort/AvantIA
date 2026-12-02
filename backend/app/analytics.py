@@ -43,9 +43,14 @@ def _fold(value: str | None) -> str:
     ).strip()
 
 
+def is_parking(category: str | None, name: str | None = None) -> bool:
+    """A garage or parking space, by category; by name only when the category is unknown."""
+    folded = _fold(category) if category else _fold(name)
+    return "garaje" in folded or "parking" in folded
+
+
 def _rentable(prop: PropertySnapshot) -> bool:
-    category = _fold(prop.category)
-    return prop.active and "garaje" not in category and "parking" not in category
+    return prop.active and not is_parking(prop.category)
 
 
 def channel_of(portal: str | None) -> str:
