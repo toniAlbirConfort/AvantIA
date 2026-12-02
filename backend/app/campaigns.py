@@ -10,9 +10,9 @@ that suit the guest best (see app/campaign_windows.py). The discount box only sh
 when the operator fills it in.
 
 Only guests linked to one customer card, with their own email address and consent to
-receive offers (``email_opt_in``) are included, and only if their last stay was the
-year before the target year. Addresses on the suppression list never are, whatever
-Avantio says later.
+receive offers (``email_opt_in``) are included. Addresses on the suppression list never
+are, whatever Avantio says later. Each email recalls the guest's last stay: its month
+and its apartment.
 """
 
 from __future__ import annotations
@@ -60,14 +60,13 @@ EXCLUSION_REASONS = {
     "no_email": "Sin email",
     "ota_email": "Email de portal (Booking, Airbnb…)",
     "no_opt_in": "No acepta campañas",
-    "older_stay": "Su última estancia no fue el año anterior",
     "suppressed": "Se dio de baja",
     "duplicate_email": "Email repetido en la campaña",
     "manual": "Excluido por el operador",
 }
 VARIABLES = {
     "nombre": "Nombre del huésped (vacío si no consta)",
-    "alojamiento": "Alojamiento habitual",
+    "alojamiento": "Alojamiento de la última estancia",
     "ultima_estancia": "Mes y año de la última estancia",
     "estancias": "Número de estancias",
     "mes_habitual": "Meses en que suele venir",
@@ -440,8 +439,6 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
     db.execute(delete(MailingRecipient).where(MailingRecipient.campaign_id == campaign.id))
     db.flush()
     seen: set[str] = set()
-    # Only guests who last came the year before the target year are written to.
-    recent_year = int(result["target_year"]) - 1
     for item in result["items"]:
         email = (item.get("email") or "").strip().lower() or None
         old = previous.get(item["key"])
@@ -459,8 +456,6 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
             reason = "ota_email"
         elif not item.get("email_opt_in"):
             reason = "no_opt_in"
-        elif item["last_stay_start"].year < recent_year:
-            reason = "older_stay"
         elif email in suppressed:
             reason = "suppressed"
         elif email in seen:
@@ -472,6 +467,8 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
         if reason is None:
             seen.add(email)
         language = normalize_language(item.get("language"))
+        # History comes newest first: the email recalls the apartment of the last stay.
+        last = stays[0] if stays else None
         first = first_names.get(item.get("avantio_id")) if item["match"] == "exact" else None
         db.add(MailingRecipient(
             campaign_id=campaign.id,
@@ -491,6 +488,10 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
                 "last_stay_end": item["last_stay_end"].isoformat(),
                 "property_id": item.get("property_id"),
                 "property_name": item.get("property_name"),
+                "last_property_id": last["property_id"] if last else item.get("property_id"),
+                "last_property_name": (
+                    last["property_name"] if last else item.get("property_name")
+                ),
                 # Arrival months of their stays, to offer the dates they usually come.
                 "months": sorted({stay["start_date"].month for stay in stays}),
                 "channel": item.get("channel"),
@@ -645,11 +646,16 @@ def _window_rows(language: str, windows: list[dict], property_name: str | None) 
     return rows
 
 
+def _last_property(guest: dict) -> str | None:
+    """The apartment of the last stay; the usual one for audiences built before it was kept."""
+    return guest.get("last_property_name") or guest.get("property_name")
+
+
 def _values(campaign: MailingCampaign, language: str, guest: dict) -> dict[str, str]:
     offer = campaign.offer or {}
     return {
         "nombre": guest.get("first_name") or "",
-        "alojamiento": guest.get("property_name") or CHROME[language]["property"],
+        "alojamiento": _last_property(guest) or CHROME[language]["property"],
         "ultima_estancia": _month_year(language, guest.get("last_stay_start")),
         "estancias": str(guest.get("stays") or ""),
         "mes_habitual": _usual_months(language, guest),
@@ -885,7 +891,7 @@ def render(
     windows = list(campaign.windows or [])
     chosen = pick_windows(windows, availability, guest)
     parts.update(
-        windows=_window_rows(used, chosen, guest.get("property_name")),
+        windows=_window_rows(used, chosen, _last_property(guest)),
         windows_note=WINDOW_TEXT[used]["note"].format(
             date=_full_date(used, (today or date.today()).isoformat())
         ),
