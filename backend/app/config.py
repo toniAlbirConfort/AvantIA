@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     booking_sender_domains: str = "booking.com"
     # Remitentes de la propia empresa: si escriben con datos de un cliente, son leads reenviados.
     internal_sender_domains: str = "albirconfort.es,albirconfort.com,albirconfort-holidays.com"
+    # Address the campaign editor proposes for test sends (internal domains only).
+    campaign_test_to: str = "toni@albirconfort.es"
     internal_phone_numbers: str = ""
     # Acuse automático a consultas nuevas fuera de horario: off, shadow (solo registra) o send.
     auto_reply_mode: str = "off"

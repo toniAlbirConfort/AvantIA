@@ -258,6 +258,12 @@ export type CampaignLanguage ='es' | 'en' | 'fr' | 'de' | 'nl' | 'nb'
 export type CampaignContentFields = { subject: string; preheader: string; headline: string; body: string; offer: string; cta_label: string }
 export type CampaignContent = Partial<Record<CampaignLanguage, CampaignContentFields>>
 export type CampaignOffer = { code: string; valid_until: string; cta_url: string }
+export type CampaignWindow = { id?: string; start: string; end: string; source: 'manual' | 'suggested'; free_units?: number; units?: number }
+export type CampaignWindowSuggestion = {
+  start: string; end: string; nights: number; free_units: number; units: number; occupancy: number
+  last_year_same_date: number; last_year_final: number; suggested: boolean; reasons: string[]
+}
+export type CampaignWindowSuggestions = { target_year: number; as_of: string; arrival_weekday: number; units: number; weeks: CampaignWindowSuggestion[] }
 export type CampaignFilters = {
   target_year: number; base_years: number[]; min_stays: number; channel: string | null
   contact: 'any' | 'email' | 'phone' | 'opt_in'; q: string; month_from: number | null; month_to: number | null
@@ -274,8 +280,8 @@ export type CampaignSummary = {
 }
 export type CampaignDetail = {
   id: number; name: string; status: string; filters: CampaignFilters; content: CampaignContent
-  offer: CampaignOffer; created_by: string | null; created_at: string; updated_at: string
-  audience_built_at: string | null; audience: CampaignAudience; sender: string
+  offer: CampaignOffer; windows: CampaignWindow[]; created_by: string | null; created_at: string; updated_at: string
+  audience_built_at: string | null; audience: CampaignAudience; sender: string; test_to: string
   languages: { code: CampaignLanguage; label: string }[]; fallback_language: CampaignLanguage
   variables: { name: string; label: string }[]; defaults: Record<CampaignLanguage, CampaignContentFields>
 }
@@ -285,9 +291,10 @@ export type CampaignRecipient = {
   exclusion_reason: string | null; exclusion_label: string | null; avantio_id: string | null
   years: number[]; stays: number; nights: number; total: string; last_stay_start: string
   last_stay_end: string; property_name: string | null; channel: string | null; country: string | null
-  language_known: boolean
+  language_known: boolean; months?: number[]
 }
 export type CampaignPreview = {
   language: CampaignLanguage; requested_language: string; sample: boolean; from: string; to: string | null
   subject: string; preheader: string; html: string; text: string; unsubscribe_url: string; warnings: string[]
+  windows: { id: string; start: string; end: string; own_free: boolean; month_match: boolean }[]
 }

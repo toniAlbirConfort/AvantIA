@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth import hasher
+from app.campaign_windows import suggest_windows
 from app.campaigns import is_ota_email, normalize_language, render
 from app.config import get_settings
 from app.db import get_db
@@ -17,11 +18,13 @@ from app.models import (
     MailingCampaign,
     MailingRecipient,
     MailingSuppression,
+    PropertySnapshot,
     ReservationSnapshot,
     User,
 )
 
 FILTERS = {"target_year": 2026, "base_years": [2023, 2024, 2025]}
+TODAY = date(2025, 12, 1)
 
 
 def add_customer(db, avantio_id, first, last, **extra):
@@ -29,6 +32,16 @@ def add_customer(db, avantio_id, first, last, **extra):
         avantio_id=avantio_id, batch_id=1, source_row=3, row_hash="h",
         display_name=f"{first} {last}", sort_name=f"{first} {last}".lower(),
         search_text="", first_name=first, last_name=last, **extra,
+    ))
+
+
+def add_reservation(db, batch_id, locator, name, start, end, property_id="P1"):
+    db.add(ReservationSnapshot(
+        batch_id=batch_id, source_row=3, row_hash="h", locator=locator,
+        property_id=property_id, status_original="paid", status="paid",
+        created_on=date(start.year - 1, 11, 10), start_date=start, end_date=end,
+        nights=(end - start).days, adults=2, children=0, infants=0, display_name=name,
+        portal="Albir Confort", total=700, net=630, tax=70, paid=700, pending=0,
     ))
 
 
@@ -47,21 +60,34 @@ def data(db):
     add_customer(db, "6", "Eva", "Ota", email="x1@guest.booking.com", email_opt_in=True)
     add_customer(db, "7", "Ola", "Nord", email="ola@example.test", email_opt_in=True,
                  language="Sueco")
+    add_customer(db, "8", "Old", "Timer", email="old@example.test", email_opt_in=True)
+    db.add(ImportBatch(dataset="properties", source="upload", filename="p.csv",
+                       checksum="prop", status="valid"))
+    db.flush()
+    property_batch = db.scalar(select(ImportBatch.id).where(ImportBatch.checksum == "prop"))
+    for index, (property_id, category) in enumerate(
+        [("P1", "Apartamento"), ("P2", "Apartamento"), ("G1", "Garaje")]
+    ):
+        db.add(PropertySnapshot(
+            batch_id=property_batch, source_row=index + 3, row_hash="h",
+            property_id=property_id, name=f"Casa {property_id}", status_original="Activo",
+            active=True, category=category, capacity=4,
+        ))
     batch = ImportBatch(dataset="reservations", source="upload", filename="r.csv",
                         checksum="res", status="valid")
     db.add(batch)
     db.flush()
-    names = ["Ana García", "Ana García", "Jan de Vries", "Tom Smith", "Mar Sol", "Eva Ota",
-             "Ola Nord", "Nadie Conocido"]
-    for index, name in enumerate(names):
-        db.add(ReservationSnapshot(
-            batch_id=batch.id, source_row=index + 3, row_hash="h", locator=f"L-{index}",
-            property_id="P1", status_original="paid", status="paid",
-            created_on=date(2023 + index % 2, 1, 10),
-            start_date=date(2023 + index % 2, 8, 1), end_date=date(2023 + index % 2, 8, 8),
-            nights=7, adults=2, children=0, infants=0, display_name=name,
-            portal="Albir Confort", total=700, net=630, tax=70, paid=700, pending=0,
-        ))
+    # Everyone last came in 2025 except Old Timer (2023); Ana also came in July 2024.
+    stays = [("Ana García", 2024, 7), ("Ana García", 2025, 8), ("Jan de Vries", 2025, 8),
+             ("Tom Smith", 2025, 8), ("Mar Sol", 2025, 8), ("Eva Ota", 2025, 8),
+             ("Ola Nord", 2025, 8), ("Nadie Conocido", 2025, 8), ("Old Timer", 2023, 8)]
+    for index, (name, year, month) in enumerate(stays):
+        add_reservation(db, batch.id, f"L-{index}", name, date(year, month, 1),
+                        date(year, month, 8))
+    # 2026: P1 is taken the week of 4 July; P2 the week of 1 August.
+    add_reservation(db, batch.id, "F-1", "Otro Cliente", date(2026, 7, 4), date(2026, 7, 11))
+    add_reservation(db, batch.id, "F-2", "Otro Cliente", date(2026, 8, 1), date(2026, 8, 8),
+                    property_id="P2")
     db.commit()
     return db
 
@@ -99,10 +125,12 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     assert response.status_code == 200, response.text
     body = response.json()
     audience = body["audience"]
-    assert audience["candidates"] == 7
+    assert audience["candidates"] == 8
     assert audience["included"] == 3  # Ana, Jan and Ola
     reasons = {item["reason"]: item["count"] for item in audience["reasons"]}
-    assert reasons == {"no_match": 1, "ambiguous": 1, "ota_email": 1, "no_opt_in": 1}
+    assert reasons == {
+        "no_match": 1, "ambiguous": 1, "ota_email": 1, "no_opt_in": 1, "older_stay": 1,
+    }
     rows = {
         row.display_name: row for row in data.scalars(select(MailingRecipient))
     }
@@ -110,6 +138,10 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     assert rows["Ana García"].language == "es"
     assert rows["Ana García"].first_name == "Ana"
     assert rows["Ana García"].data["stays"] == 2
+    assert rows["Ana García"].data["months"] == [7, 8]
+    assert rows["Ana García"].data["property_id"] == "P1"
+    # Only guests who last came the year before the target year are written to.
+    assert rows["Old Timer"].exclusion_reason == "older_stay"
     # Unknown languages get the English text.
     assert rows["Ola Nord"].language == "en"
     assert rows["Ola Nord"].language_raw == "Sueco"
@@ -158,10 +190,12 @@ def test_preview_is_personalised_and_escaped(client, data):
     assert preview["language"] == "es"
     assert preview["to"] == "ana@example.test"
     assert "Hola, Ana:" in preview["html"]
-    assert "agosto de 2024" in preview["text"] or "agosto de 2023" in preview["text"]
-    assert "VUELVE2026" in preview["html"]
+    assert "agosto de 2025" in preview["text"]
+    # Availability campaigns carry no discount unless the operator adds one.
+    assert campaign["offer"]["code"] == ""
+    assert "Tu ventaja exclusiva" not in preview["html"]
     assert f"/api/public/campaigns/unsubscribe/{ana.token}" in preview["html"]
-    assert not preview["warnings"]
+    assert preview["warnings"] == ["La campaña no ofrece fechas: añádelas en «Fechas libres»"]
 
     content = campaign["content"]
     content["es"]["body"] = "<script>alert(1)</script> {desconocida}"
@@ -212,3 +246,111 @@ def test_unsubscribe_link_suppresses_the_address(client, data):
     assert data.scalar(select(MailingSuppression.email)) == "ana@example.test"
     assert client.get("/api/public/campaigns/unsubscribe/nope").status_code == 404
     assert campaign["id"]
+
+
+def test_windows_are_validated_and_matched_to_each_guest(client, data):
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    url = f"/api/campaigns/{campaign['id']}"
+    assert client.patch(url, json={"windows": [
+        {"start": "2026-07-11", "end": "2026-07-04"},
+    ]}).status_code == 400
+    windows = [
+        {"start": "2026-08-01", "end": "2026-08-08", "source": "suggested"},
+        {"start": "2026-07-04", "end": "2026-07-11"},
+        {"start": "2026-07-04", "end": "2026-07-11"},  # Repeated: kept once.
+        {"start": "2026-05-02", "end": "2026-05-09"},
+        {"start": "2026-10-03", "end": "2026-10-10"},
+    ]
+    body = client.patch(url, json={"windows": windows}).json()
+    assert [item["start"] for item in body["windows"]] == [
+        "2026-05-02", "2026-07-04", "2026-08-01", "2026-10-03",
+    ]
+    # Garages never count: two apartments, one taken in early July and one in August.
+    status = {item["start"]: item["free_units"] for item in body["windows"]}
+    assert status == {"2026-05-02": 2, "2026-07-04": 1, "2026-08-01": 1, "2026-10-03": 2}
+    assert all(item["units"] == 2 for item in body["windows"])
+
+    ana = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.display_name == "Ana García"
+    ))
+    preview = client.get(f"{url}/preview", params={"recipient_id": ana.id}).json()
+    # Ana usually comes in July and August: those come first, in date order.
+    chosen = {item["start"]: item for item in preview["windows"]}
+    assert list(chosen) == ["2026-05-02", "2026-07-04", "2026-08-01"]
+    assert chosen["2026-08-01"]["own_free"] is True  # P1 is free that week.
+    assert chosen["2026-07-04"]["own_free"] is False
+    assert "Fechas libres para ti" in preview["html"]
+    assert "Del 1 al 8 de agosto de 2026" in preview["html"]
+    assert "Casa P1 está libre" in preview["html"]
+    assert "Apartamentos disponibles en Albir" in preview["html"]
+    assert "FECHAS LIBRES PARA TI" in preview["text"]
+    assert not preview["warnings"]
+
+
+def test_full_windows_are_never_offered(data):
+    campaign = MailingCampaign(
+        name="x", filters=FILTERS, offer={"code": "", "valid_until": "", "cta_url": ""},
+        content={"en": {"subject": "Hi", "preheader": "", "headline": "Back",
+                        "body": "Text", "offer": "", "cta_label": ""}},
+        windows=[{"id": "w", "start": "2026-07-04", "end": "2026-07-11", "source": "manual"}],
+    )
+    recipient = MailingRecipient(
+        campaign_id=1, guest_key="k", display_name="Jan", first_name="Jan",
+        email="jan@example.test", language="en", data={"months": [7]}, token="t",
+    )
+    full = {"w": {"free": set(), "units": 2}}
+    preview = render(campaign, language="en", recipient=recipient, availability=full)
+    assert preview["windows"] == []
+    assert "Ninguna de las fechas ofrecidas tiene apartamentos libres" in preview["warnings"]
+
+
+def test_suggestions_list_weeks_with_free_apartments(client, data):
+    campaign = client.post(
+        "/api/campaigns", json={"filters": {**FILTERS, "month_from": 7, "month_to": 8}}
+    ).json()
+    response = client.get(f"/api/campaigns/{campaign['id']}/windows/suggestions")
+    assert response.status_code == 200 and response.json()["target_year"] == 2026
+
+    result = suggest_windows(data, 2026, months={7, 8}, today=TODAY)
+    assert result["units"] == 2
+    assert result["arrival_weekday"] == 4  # Most stays in the data arrive on a Friday.
+    weeks = {item["start"]: item for item in result["weeks"]}
+    assert all(item["start"][5:7] in ("07", "08") for item in result["weeks"])
+    assert all(date.fromisoformat(item["start"]).weekday() == 4 for item in result["weeks"])
+    assert weeks["2026-07-03"]["free_units"] == 1  # P1 is taken from 4 July.
+    assert weeks["2026-07-17"]["free_units"] == 2
+    # Behind last year on the same date: nothing booked yet for the weeks guests filled.
+    assert weeks["2026-07-31"]["suggested"]
+    assert suggest_windows(data, 2026, today=date(2026, 12, 28))["weeks"] == []
+
+
+def test_test_send_goes_only_to_internal_addresses(client, data, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings, "smtp_from", "reservas@albirconfort.es")
+    sent = []
+    monkeypatch.setattr("app.integrations._deliver", sent.append)
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    ana = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.display_name == "Ana García"
+    ))
+    payload = {"content": campaign["content"], "offer": campaign["offer"],
+               "windows": [{"start": "2026-08-01", "end": "2026-08-08"}],
+               "recipient_id": ana.id}
+    url = f"/api/campaigns/{campaign['id']}/test-send"
+    refused = client.post(url, json={**payload, "to": "ana@example.test"})
+    assert refused.status_code == 400 and "internas" in refused.json()["detail"]
+    assert not sent
+
+    response = client.post(url, json={**payload, "to": "toni@albirconfort.es"})
+    assert response.status_code == 200, response.text
+    message = sent[0]
+    assert message["To"] == "toni@albirconfort.es"
+    assert message["Subject"].startswith("[PRUEBA] ")
+    html_part = message.get_body(("html",)).get_content()
+    assert html_part.startswith("<!doctype html>")
+    assert "Hola, Ana:" in html_part and "Fechas libres para ti" in html_part
+    # The test's unsubscribe link must not unsubscribe Ana.
+    assert ana.token not in html_part and "/unsubscribe/prueba" in html_part
+    assert "cid:" in html_part  # Letterhead and signature travel as inline images.
+    assert campaign["test_to"] == "toni@albirconfort.es"

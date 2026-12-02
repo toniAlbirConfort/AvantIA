@@ -5,9 +5,14 @@ filters give (who is included and why the rest is left out) and holds the messag
 each language. Emails are laid out here, so the operator sees exactly what each guest
 would receive. Nothing is sent from this module: delivery comes in a later phase.
 
+Campaigns offer availability, not discounts: each email lists the free date windows
+that suit the guest best (see app/campaign_windows.py). The discount box only shows
+when the operator fills it in.
+
 Only guests linked to one customer card, with their own email address and consent to
-receive offers (``email_opt_in``) are included. Addresses on the suppression list never
-are, whatever Avantio says later.
+receive offers (``email_opt_in``) are included, and only if their last stay was the
+year before the target year. Addresses on the suppression list never are, whatever
+Avantio says later.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from __future__ import annotations
 import html
 import re
 import secrets
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -23,6 +28,8 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.analytics import SOLD_STATUSES
+from app.campaign_windows import pick_windows
 from app.config import get_settings
 from app.customers import fold, is_ota_email
 from app.models import Customer, MailingCampaign, MailingRecipient, MailingSuppression
@@ -53,6 +60,7 @@ EXCLUSION_REASONS = {
     "no_email": "Sin email",
     "ota_email": "Email de portal (Booking, Airbnb…)",
     "no_opt_in": "No acepta campañas",
+    "older_stay": "Su última estancia no fue el año anterior",
     "suppressed": "Se dio de baja",
     "duplicate_email": "Email repetido en la campaña",
     "manual": "Excluido por el operador",
@@ -62,8 +70,9 @@ VARIABLES = {
     "alojamiento": "Alojamiento habitual",
     "ultima_estancia": "Mes y año de la última estancia",
     "estancias": "Número de estancias",
-    "codigo": "Código de la oferta",
-    "valida_hasta": "Fecha límite de la oferta",
+    "mes_habitual": "Meses en que suele venir",
+    "codigo": "Código de la oferta (opcional)",
+    "valida_hasta": "Fecha límite de la oferta (opcional)",
 }
 FILTER_KEYS = (
     "target_year", "base_years", "min_stays", "channel", "contact", "q", "month_from",
@@ -196,95 +205,169 @@ CHROME = {
 }
 DEFAULT_CONTENT = {
     "es": {
-        "subject": "Albir te espera de nuevo, con una ventaja solo para ti",
-        "preheader": "Reserva antes del {valida_hasta} con tu código {codigo}.",
-        "headline": "Vuelve a Albir con ventaja",
+        "subject": "Albir te espera: aún quedan fechas libres para ti",
+        "preheader": "Hemos mirado las fechas que suelen encajar contigo y todavía hay sitio.",
+        "headline": "¿Volvemos a verte en Albir?",
         "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia} y nos haría "
-                "mucha ilusión volver a verte esta temporada.\n\n"
-                "Por eso te hemos preparado una ventaja exclusiva para tu próxima estancia, "
-                "solo para quienes ya nos conocen y reservan directamente con nosotros.\n\n"
-                "Si quieres que te ayudemos a encontrar fechas o apartamento, responde a este "
-                "correo y te atenderemos personalmente.",
-        "offer": "10 % de descuento en tu próxima estancia",
+                "mucha ilusión volver a verte.\n\n"
+                "Hemos revisado nuestro calendario y todavía quedan fechas libres que pueden "
+                "encajar con tus vacaciones. Te dejamos abajo las que mejor te pueden venir.\n\n"
+                "Si te interesa alguna, o prefieres otras fechas, responde a este correo y te "
+                "atenderemos personalmente.",
+        "offer": "",
         "cta_label": "Ver disponibilidad",
     },
     "en": {
-        "subject": "Albir is waiting for you, with a special offer just for you",
-        "preheader": "Book before {valida_hasta} with your code {codigo}.",
-        "headline": "Come back to Albir",
+        "subject": "Albir is waiting: there are still free dates for you",
+        "preheader": "We have checked the dates that usually suit you, and there is still room.",
+        "headline": "Shall we see you again in Albir?",
         "body": "We loved having you at {alojamiento} in {ultima_estancia}, and it would be "
-                "wonderful to welcome you back this season.\n\n"
-                "That is why we have prepared an exclusive benefit for your next stay, only "
-                "for guests who already know us and book directly with us.\n\n"
-                "If you would like help finding dates or an apartment, simply reply to this "
-                "email and we will look after you personally.",
-        "offer": "10% off your next stay",
+                "wonderful to welcome you back.\n\n"
+                "We have checked our calendar and there are still free dates that may suit "
+                "your holidays. You will find the best ones for you below.\n\n"
+                "If any of them interests you, or you would prefer other dates, simply reply "
+                "to this email and we will look after you personally.",
+        "offer": "",
         "cta_label": "Check availability",
     },
     "fr": {
-        "subject": "Albir vous attend, avec un avantage rien que pour vous",
-        "preheader": "Réservez avant le {valida_hasta} avec votre code {codigo}.",
-        "headline": "Revenez à Albir",
+        "subject": "Albir vous attend : il reste des dates libres pour vous",
+        "preheader": "Nous avons regardé les dates qui vous conviennent d’habitude : il reste "
+                     "de la place.",
+        "headline": "Et si nous vous revoyions à Albir ?",
         "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia} "
-                "et serions heureux de vous recevoir à nouveau cette saison.\n\n"
-                "C’est pourquoi nous vous avons réservé un avantage exclusif pour votre "
-                "prochain séjour, destiné aux clients qui nous connaissent déjà et réservent "
-                "directement auprès de nous.\n\n"
-                "Si vous souhaitez de l’aide pour choisir vos dates ou votre appartement, "
-                "répondez simplement à cet e-mail : nous nous occuperons de vous "
-                "personnellement.",
-        "offer": "10 % de réduction sur votre prochain séjour",
+                "et serions heureux de vous recevoir à nouveau.\n\n"
+                "Nous avons consulté notre calendrier et il reste des dates libres qui "
+                "pourraient correspondre à vos vacances. Vous trouverez ci-dessous celles qui "
+                "vous conviendraient le mieux.\n\n"
+                "Si l’une d’elles vous intéresse, ou si vous préférez d’autres dates, répondez "
+                "simplement à cet e-mail : nous nous occuperons de vous personnellement.",
+        "offer": "",
         "cta_label": "Voir les disponibilités",
     },
     "de": {
-        "subject": "Albir wartet auf Sie – mit einem Vorteil nur für Sie",
-        "preheader": "Buchen Sie bis zum {valida_hasta} mit Ihrem Code {codigo}.",
-        "headline": "Kommen Sie zurück nach Albir",
+        "subject": "Albir wartet auf Sie: Es gibt noch freie Termine",
+        "preheader": "Wir haben die Termine geprüft, die Ihnen sonst gut passen – es ist "
+                     "noch Platz.",
+        "headline": "Sehen wir uns wieder in Albir?",
         "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
-                "zu haben, und wir würden Sie gerne in dieser Saison wieder begrüßen.\n\n"
-                "Deshalb haben wir für Ihren nächsten Aufenthalt einen exklusiven Vorteil "
-                "vorbereitet – nur für Gäste, die uns bereits kennen und direkt bei uns "
-                "buchen.\n\n"
-                "Wenn Sie Hilfe bei der Wahl von Reisedaten oder Apartment wünschen, "
+                "zu haben, und wir würden Sie gerne wieder begrüßen.\n\n"
+                "Wir haben in unseren Kalender geschaut: Es gibt noch freie Termine, die zu "
+                "Ihrem Urlaub passen könnten. Unten finden Sie die, die am besten zu Ihnen "
+                "passen.\n\n"
+                "Wenn Sie einer davon interessiert oder Sie lieber andere Termine möchten, "
                 "antworten Sie einfach auf diese E-Mail. Wir kümmern uns persönlich um Sie.",
-        "offer": "10 % Rabatt auf Ihren nächsten Aufenthalt",
+        "offer": "",
         "cta_label": "Verfügbarkeit prüfen",
     },
     "nl": {
-        "subject": "Albir wacht op u, met een voordeel speciaal voor u",
-        "preheader": "Boek vóór {valida_hasta} met uw code {codigo}.",
-        "headline": "Kom terug naar Albir",
+        "subject": "Albir wacht op u: er zijn nog vrije data",
+        "preheader": "We hebben gekeken naar de data die u meestal goed uitkomen, en er is "
+                     "nog plaats.",
+        "headline": "Zien we u terug in Albir?",
         "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. We "
-                "zouden u graag dit seizoen opnieuw verwelkomen.\n\n"
-                "Daarom hebben we een exclusief voordeel voor uw volgende verblijf "
-                "klaargezet, alleen voor gasten die ons al kennen en rechtstreeks bij ons "
-                "boeken.\n\n"
-                "Wilt u hulp bij het kiezen van data of een appartement? Beantwoord dan "
+                "zouden u graag opnieuw verwelkomen.\n\n"
+                "We hebben onze agenda bekeken en er zijn nog vrije data die bij uw vakantie "
+                "kunnen passen. Hieronder vindt u de data die u het best uitkomen.\n\n"
+                "Spreekt een ervan u aan, of heeft u liever andere data? Beantwoord dan "
                 "gewoon deze e-mail; we helpen u graag persoonlijk.",
-        "offer": "10% korting op uw volgende verblijf",
+        "offer": "",
         "cta_label": "Beschikbaarheid bekijken",
     },
     "nb": {
-        "subject": "Albir venter på deg – med en fordel bare for deg",
-        "preheader": "Bestill innen {valida_hasta} med koden {codigo}.",
-        "headline": "Kom tilbake til Albir",
+        "subject": "Albir venter på deg: det er fortsatt ledige datoer",
+        "preheader": "Vi har sjekket datoene som pleier å passe deg, og det er fortsatt plass.",
+        "headline": "Ses vi igjen i Albir?",
         "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}, og vi "
-                "vil gjerne ønske deg velkommen tilbake denne sesongen.\n\n"
-                "Derfor har vi en eksklusiv fordel til ditt neste opphold, bare for gjester "
-                "som allerede kjenner oss og bestiller direkte hos oss.\n\n"
-                "Vil du ha hjelp til å finne datoer eller leilighet? Svar på denne e-posten, "
-                "så hjelper vi deg personlig.",
-        "offer": "10 % rabatt på ditt neste opphold",
+                "vil gjerne ønske deg velkommen tilbake.\n\n"
+                "Vi har sjekket kalenderen vår, og det er fortsatt ledige datoer som kan passe "
+                "ferien din. Nedenfor finner du de som passer deg best.\n\n"
+                "Er noen av dem interessante, eller vil du heller ha andre datoer? Svar på "
+                "denne e-posten, så hjelper vi deg personlig.",
+        "offer": "",
         "cta_label": "Se ledighet",
+    },
+}
+# Fixed pieces of the free-dates block, per language.
+WINDOW_TEXT = {
+    "es": {
+        "title": "Fechas libres para ti",
+        "own_free": "{property} está libre",
+        "others_free": "Apartamentos disponibles en Albir",
+        "nights": ("{n} noche", "{n} noches"),
+        "range_same_month": "Del {d1} al {d2} de {month} de {year}",
+        "range_same_year": "Del {d1} de {m1} al {d2} de {m2} de {year}",
+        "note": "Disponibilidad a {date}. Puede cambiar, así que si alguna fecha te interesa, "
+                "responde a este correo y te ayudamos a reservarla.",
+        "and": "y",
+    },
+    "en": {
+        "title": "Free dates for you",
+        "own_free": "{property} is available",
+        "others_free": "Apartments available in Albir",
+        "nights": ("{n} night", "{n} nights"),
+        "range_same_month": "{d1}–{d2} {month} {year}",
+        "range_same_year": "{d1} {m1} – {d2} {m2} {year}",
+        "note": "Availability as of {date}. It may change, so if any of these dates suits "
+                "you, reply to this email and we will help you book it.",
+        "and": "and",
+    },
+    "fr": {
+        "title": "Des dates libres pour vous",
+        "own_free": "{property} est disponible",
+        "others_free": "Appartements disponibles à Albir",
+        "nights": ("{n} nuit", "{n} nuits"),
+        "range_same_month": "Du {d1} au {d2} {month} {year}",
+        "range_same_year": "Du {d1} {m1} au {d2} {m2} {year}",
+        "note": "Disponibilités au {date}. Elles peuvent évoluer : si l’une de ces dates vous "
+                "intéresse, répondez à cet e-mail et nous vous aiderons à réserver.",
+        "and": "et",
+    },
+    "de": {
+        "title": "Freie Termine für Sie",
+        "own_free": "{property} ist frei",
+        "others_free": "Freie Apartments in Albir",
+        "nights": ("{n} Nacht", "{n} Nächte"),
+        "range_same_month": "{d1}.–{d2}. {month} {year}",
+        "range_same_year": "{d1}. {m1} – {d2}. {m2} {year}",
+        "note": "Verfügbarkeit Stand {date}. Sie kann sich ändern – wenn Ihnen ein Termin "
+                "zusagt, antworten Sie einfach auf diese E-Mail und wir helfen Ihnen bei der "
+                "Buchung.",
+        "and": "und",
+    },
+    "nl": {
+        "title": "Vrije data voor u",
+        "own_free": "{property} is beschikbaar",
+        "others_free": "Appartementen beschikbaar in Albir",
+        "nights": ("{n} nacht", "{n} nachten"),
+        "range_same_month": "{d1}–{d2} {month} {year}",
+        "range_same_year": "{d1} {m1} – {d2} {m2} {year}",
+        "note": "Beschikbaarheid op {date}. Dit kan veranderen; spreekt een van deze data u "
+                "aan, beantwoord dan deze e-mail en we helpen u met boeken.",
+        "and": "en",
+    },
+    "nb": {
+        "title": "Ledige datoer for deg",
+        "own_free": "{property} er ledig",
+        "others_free": "Ledige leiligheter i Albir",
+        "nights": ("{n} natt", "{n} netter"),
+        "range_same_month": "{d1}.–{d2}. {month} {year}",
+        "range_same_year": "{d1}. {m1} – {d2}. {m2} {year}",
+        "note": "Ledighet per {date}. Den kan endre seg, så hvis noen av datoene passer, svar "
+                "på denne e-posten, så hjelper vi deg med bestillingen.",
+        "and": "og",
     },
 }
 # A plausible guest so the operator can preview a language nobody in the audience speaks.
 SAMPLE_GUEST = {
     "first_name": "Ana", "property_name": "Apartamento de ejemplo",
-    "last_stay_start": "2025-08-01", "stays": 2,
+    "last_stay_start": "2025-08-01", "stays": 2, "months": [7, 8],
 }
 VARIABLE_RE = re.compile(r"\{([a-z_]+)\}")
-BANNER = Path(__file__).parent / "assets" / "auto_reply_banner.png"
+ASSETS = Path(__file__).parent / "assets"
+# The letterhead opens the email; the company signature closes it, under the sign-off.
+HEADER = ASSETS / "campaign_header.jpg"
+SIGNATURE = ASSETS / "auto_reply_banner.png"
 
 
 class CampaignError(ValueError):
@@ -322,12 +405,9 @@ def unsubscribe_url(token: str) -> str:
     return f"{public_base()}/api/public/campaigns/unsubscribe/{token}"
 
 
-def default_offer(target_year: int) -> dict:
-    return {
-        "code": f"VUELVE{target_year}",
-        "valid_until": (date.today() + timedelta(days=45)).isoformat(),
-        "cta_url": site_url(),
-    }
+def default_offer() -> dict:
+    """Availability campaigns carry no discount code unless the operator adds one."""
+    return {"code": "", "valid_until": "", "cta_url": site_url()}
 
 
 def default_name(filters: dict) -> str:
@@ -360,9 +440,15 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
     db.execute(delete(MailingRecipient).where(MailingRecipient.campaign_id == campaign.id))
     db.flush()
     seen: set[str] = set()
+    # Only guests who last came the year before the target year are written to.
+    recent_year = int(result["target_year"]) - 1
     for item in result["items"]:
         email = (item.get("email") or "").strip().lower() or None
         old = previous.get(item["key"])
+        stays = [
+            stay for stay in item.get("history", [])
+            if stay["status"] in SOLD_STATUSES and not stay["is_garage"]
+        ]
         if item["match"] == "none":
             reason = "no_match"
         elif item["match"] == "ambiguous":
@@ -373,6 +459,8 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
             reason = "ota_email"
         elif not item.get("email_opt_in"):
             reason = "no_opt_in"
+        elif item["last_stay_start"].year < recent_year:
+            reason = "older_stay"
         elif email in suppressed:
             reason = "suppressed"
         elif email in seen:
@@ -401,7 +489,10 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
                 "total": str(item["total"]),
                 "last_stay_start": item["last_stay_start"].isoformat(),
                 "last_stay_end": item["last_stay_end"].isoformat(),
+                "property_id": item.get("property_id"),
                 "property_name": item.get("property_name"),
+                # Arrival months of their stays, to offer the dates they usually come.
+                "months": sorted({stay["start_date"].month for stay in stays}),
                 "channel": item.get("channel"),
                 "country": item.get("country"),
                 "language_known": language is not None,
@@ -511,6 +602,49 @@ def _full_date(language: str, value: str | None) -> str:
     )
 
 
+def _join(language: str, items: list[str]) -> str:
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {WINDOW_TEXT[language]['and']} {items[-1]}"
+
+
+def _usual_months(language: str, guest: dict) -> str:
+    months = list(guest.get("months") or [])
+    if not months and guest.get("last_stay_start"):
+        months = [date.fromisoformat(guest["last_stay_start"]).month]
+    return _join(language, [MONTHS[language][month - 1] for month in sorted(months)])
+
+
+def _date_range(language: str, start: str, end: str) -> str:
+    """Arrival and departure, compact when both fall in the same month."""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if (first.year, first.month) == (last.year, last.month):
+        return WINDOW_TEXT[language]["range_same_month"].format(
+            d1=first.day, d2=last.day, month=MONTHS[language][first.month - 1], year=first.year
+        )
+    if first.year == last.year:
+        return WINDOW_TEXT[language]["range_same_year"].format(
+            d1=first.day, m1=MONTHS[language][first.month - 1],
+            d2=last.day, m2=MONTHS[language][last.month - 1], year=first.year,
+        )
+    return f"{_full_date(language, start)} – {_full_date(language, end)}"
+
+
+def _window_rows(language: str, windows: list[dict], property_name: str | None) -> list[dict]:
+    text = WINDOW_TEXT[language]
+    rows = []
+    for window in windows:
+        nights = (date.fromisoformat(window["end"]) - date.fromisoformat(window["start"])).days
+        one, many = text["nights"]
+        rows.append({
+            "dates": _date_range(language, window["start"], window["end"]),
+            "nights": (one if nights == 1 else many).format(n=nights),
+            "detail": text["own_free"].format(property=property_name)
+            if window.get("own_free") and property_name else text["others_free"],
+        })
+    return rows
+
+
 def _values(campaign: MailingCampaign, language: str, guest: dict) -> dict[str, str]:
     offer = campaign.offer or {}
     return {
@@ -518,6 +652,7 @@ def _values(campaign: MailingCampaign, language: str, guest: dict) -> dict[str, 
         "alojamiento": guest.get("property_name") or CHROME[language]["property"],
         "ultima_estancia": _month_year(language, guest.get("last_stay_start")),
         "estancias": str(guest.get("stays") or ""),
+        "mes_habitual": _usual_months(language, guest),
         "codigo": offer.get("code") or "",
         "valida_hasta": _full_date(language, offer.get("valid_until")),
     }
@@ -535,11 +670,12 @@ def _fill(template: str, values: dict[str, str], unknown: set[str]) -> str:
 
 
 @lru_cache
-def _banner_data_uri() -> str | None:
+def _image_data_uri(path: Path) -> str | None:
     import base64
 
+    kind = "jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "png"
     try:
-        return "data:image/png;base64," + base64.b64encode(BANNER.read_bytes()).decode()
+        return f"data:image/{kind};base64," + base64.b64encode(path.read_bytes()).decode()
     except OSError:
         return None
 
@@ -554,23 +690,23 @@ def _paragraphs(text: str, style: str) -> str:
 FONT = "font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;"
 INK = "#1C1E1F"
 MUTED = "#5B6066"
-ACCENT = "#B8391F"  # Brand orange darkened so white text on it stays readable (AA).
+ACCENT = "#275A84"  # Deep blue of the letterhead; white text on it passes AA.
 
 
 def _layout(language: str, parts: dict, unsubscribe: str) -> str:
     chrome = CHROME[language]
     company = html.escape(company_name())
     site = site_url()
-    banner = _banner_data_uri()
+    letterhead = _image_data_uri(HEADER)
     header = ""
-    if banner:
+    if letterhead:
         image = (
-            f'<img src="{banner}" width="560" alt="{company}" '
-            'style="display:block;width:100%;max-width:560px;height:auto;border:0">'
+            f'<img src="{letterhead}" width="600" alt="{company}" '
+            'style="display:block;width:100%;max-width:600px;height:auto;border:0">'
         )
         if site:
             image = f'<a href="{html.escape(site)}" target="_blank">{image}</a>'
-        header = f'<tr><td style="padding:20px 20px 4px">{image}</td></tr>'
+        header = f'<tr><td style="padding:0">{image}</td></tr>'
     else:
         header = (
             f'<tr><td style="padding:24px 32px 0;{FONT}font-size:18px;font-weight:bold;'
@@ -598,13 +734,35 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
         offer_rows = (
             '<tr><td style="padding:8px 32px 8px">'
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            f'style="background:#FFF4EF;border-left:4px solid {ACCENT};border-radius:6px">'
+            f'style="background:#EAF3FA;border-left:4px solid {ACCENT};border-radius:6px">'
             '<tr><td style="padding:18px 20px">'
             f'<p style="margin:0;{FONT}font-size:12px;font-weight:bold;letter-spacing:1px;'
             f'text-transform:uppercase;color:{ACCENT}">{html.escape(chrome["offer_title"])}</p>'
             f'<p style="margin:6px 0 0;{FONT}font-size:20px;font-weight:bold;line-height:1.35;'
             f'color:{INK}">{html.escape(parts["offer"])}</p>'
             f"{code}{deadline}</td></tr></table></td></tr>"
+        )
+    window_rows = ""
+    if parts["windows"]:
+        # Plain text in a table, so the dates show even when images are blocked.
+        cells = "".join(
+            '<tr><td style="padding:12px 16px;border-top:1px solid #D3E3EF">'
+            f'<p style="margin:0;{FONT}font-size:16px;font-weight:bold;line-height:1.4;'
+            f'color:{INK}">{html.escape(row["dates"])}</p>'
+            f'<p style="margin:2px 0 0;{FONT}font-size:14px;line-height:1.5;color:{MUTED}">'
+            f'{html.escape(row["nights"])} · {html.escape(row["detail"])}</p></td></tr>'
+            for row in parts["windows"]
+        )
+        window_rows = (
+            '<tr><td style="padding:8px 32px 8px">'
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="background:#F4F8FC;border:1px solid #D3E3EF;border-radius:6px">'
+            '<tr><td style="padding:14px 16px 10px">'
+            f'<p style="margin:0;{FONT}font-size:12px;font-weight:bold;letter-spacing:1px;'
+            f'text-transform:uppercase;color:{ACCENT}">'
+            f'{html.escape(WINDOW_TEXT[language]["title"])}</p></td></tr>{cells}</table>'
+            f'<p style="margin:10px 0 0;{FONT}font-size:13px;line-height:1.5;color:{MUTED}">'
+            f'{html.escape(parts["windows_note"])}</p></td></tr>'
         )
     button = ""
     if parts["cta_label"] and parts["cta_url"]:
@@ -616,6 +774,14 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
             f'text-decoration:none">{html.escape(parts["cta_label"])}</a></td></tr>'
         )
     signature = html.escape(chrome["signature"].format(company=company_name()))
+    signature_image = ""
+    signature_banner = _image_data_uri(SIGNATURE)
+    if signature_banner:
+        signature_image = (
+            f'<img src="{signature_banner}" width="420" alt="{company}" '
+            'style="display:block;width:100%;max-width:420px;height:auto;border:0;'
+            'margin:20px 0 0">'
+        )
     site_line = ""
     if site:
         shown = re.sub(r"^https?://", "", site).strip("/")
@@ -628,11 +794,11 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
         f'<html lang="{language}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{html.escape(parts['subject'])}</title></head>"
-        '<body style="margin:0;padding:0;background:#F3EFEA">'
+        '<body style="margin:0;padding:0;background:#EAF1F7">'
         '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">'
         f"{html.escape(parts['preheader'])}</div>"
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="background:#F3EFEA"><tr><td align="center" style="padding:24px 12px">'
+        'style="background:#EAF1F7"><tr><td align="center" style="padding:24px 12px">'
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
         'style="width:100%;max-width:600px;background:#FFFFFF;border-radius:10px;'
         'overflow:hidden">'
@@ -643,9 +809,10 @@ def _layout(language: str, parts: dict, unsubscribe: str) -> str:
         f'<tr><td style="padding:18px 32px 0">'
         f'<p style="{paragraph}">{html.escape(parts["greeting"])}</p>'
         f'{_paragraphs(parts["body"], paragraph)}</td></tr>'
-        f"{offer_rows}{button}"
+        f"{window_rows}{offer_rows}{button}"
         f'<tr><td style="padding:24px 32px 32px"><p style="margin:0;{FONT}font-size:16px;'
-        f'line-height:1.6;color:{INK}">{signature.replace(chr(10), "<br>")}</p></td></tr>'
+        f'line-height:1.6;color:{INK}">{signature.replace(chr(10), "<br>")}</p>'
+        f"{signature_image}</td></tr>"
         "</table>"
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
         'style="width:100%;max-width:600px"><tr><td style="padding:18px 32px;'
@@ -666,6 +833,11 @@ def _text(language: str, parts: dict, unsubscribe: str) -> str:
         lines += [f"{chrome['code']}: {parts['code']}"]
     if parts["valid_until"]:
         lines += [chrome["valid_until"].format(date=parts["valid_until"])]
+    if parts["windows"]:
+        lines += [WINDOW_TEXT[language]["title"].upper()]
+        for row in parts["windows"]:
+            lines += [f"- {row['dates']} ({row['nights']}): {row['detail']}"]
+        lines += [parts["windows_note"]]
     if parts["cta_label"] and parts["cta_url"]:
         lines += ["", f"{parts['cta_label']}: {parts['cta_url']}"]
     lines += ["", chrome["signature"].format(company=company_name()), "", "--",
@@ -674,14 +846,22 @@ def _text(language: str, parts: dict, unsubscribe: str) -> str:
 
 
 def render(
-    campaign: MailingCampaign, *, language: str, recipient: MailingRecipient | None = None
+    campaign: MailingCampaign, *, language: str, recipient: MailingRecipient | None = None,
+    availability: dict[str, dict] | None = None, today: date | None = None,
+    test: bool = False,
 ) -> dict:
-    """The email as the guest would get it: subject, preheader, HTML and plain text."""
+    """The email as the guest would get it: subject, preheader, HTML and plain text.
+
+    ``availability`` (from campaign_windows.window_availability) says which apartments are
+    free in each window; without it every window counts as open. A ``test`` email (sent
+    to the team) gets an unsubscribe link that leads nowhere, so clicking it cannot
+    unsubscribe the guest whose version was sent.
+    """
     content = campaign.content or {}
     if recipient is not None:
         wanted = recipient.language
         guest = {"first_name": recipient.first_name, **(recipient.data or {})}
-        token = recipient.token
+        token = "prueba" if test else recipient.token
     else:
         wanted = language
         guest = dict(SAMPLE_GUEST)
@@ -702,8 +882,20 @@ def render(
         valid_until=values["valida_hasta"],
         cta_url=(campaign.offer or {}).get("cta_url") or "",
     )
+    windows = list(campaign.windows or [])
+    chosen = pick_windows(windows, availability, guest)
+    parts.update(
+        windows=_window_rows(used, chosen, guest.get("property_name")),
+        windows_note=WINDOW_TEXT[used]["note"].format(
+            date=_full_date(used, (today or date.today()).isoformat())
+        ),
+    )
     unsubscribe = unsubscribe_url(token)
     warnings = []
+    if not windows:
+        warnings.append("La campaña no ofrece fechas: añádelas en «Fechas libres»")
+    elif not chosen:
+        warnings.append("Ninguna de las fechas ofrecidas tiene apartamentos libres")
     if unknown:
         warnings.append(
             "Variables desconocidas: " + ", ".join(f"{{{name}}}" for name in sorted(unknown))
@@ -734,6 +926,10 @@ def render(
         "html": _layout(used, parts, unsubscribe),
         "text": _text(used, parts, unsubscribe),
         "unsubscribe_url": unsubscribe,
+        "windows": [
+            {key: item[key] for key in ("id", "start", "end", "own_free", "month_match")}
+            for item in chosen
+        ],
         "warnings": warnings,
     }
 
@@ -760,7 +956,7 @@ def unsubscribe_page(language: str, *, state: str, token: str = "") -> str:
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="robots" content="noindex">'
         f"<title>{company}</title></head>"
-        f'<body style="margin:0;background:#F3EFEA;{FONT}color:{INK}">'
+        f'<body style="margin:0;background:#EAF1F7;{FONT}color:{INK}">'
         '<main style="max-width:520px;margin:48px auto;padding:32px;background:#FFFFFF;'
         'border-radius:10px;font-size:16px;line-height:1.6">'
         f'<p style="margin:0 0 16px;font-size:18px;font-weight:bold">{company}</p>'
