@@ -15,6 +15,10 @@ us that year and is no one to win back, whatever the request's status: the guest
 list and its campaigns. A request only counts for its arrival year, so a stay asked for
 December 2026 - January 2027 hides the guest in 2026 but not in 2027. With a month range,
 requests for other months of the target year are listed instead, like bookings.
+
+Garages and parking spaces are extras, not stays: they never count towards stays, nights,
+amount, years or the latest stay, and a guest who only rented garages is not listed. The
+history still carries them, flagged ``is_garage``, so the view can show them on demand.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.analytics import SOLD_STATUSES, channel_of
+from app.analytics import SOLD_STATUSES, channel_of, is_parking
 from app.customers import fold, is_ota_email
 from app.followups import followup_kind, followups_for, inquiry_state
 from app.models import Customer, PropertySnapshot, ReservationDetail
@@ -292,12 +296,16 @@ def retention_view(
             stays[key].append(row)
 
     property_batch = latest_source_batch(db, "properties")
-    property_names = {} if property_batch is None else dict(
-        db.execute(
-            select(PropertySnapshot.property_id, PropertySnapshot.name)
-            .where(PropertySnapshot.batch_id == property_batch.id)
-        ).all()
-    )
+    properties = [] if property_batch is None else db.execute(
+        select(PropertySnapshot.property_id, PropertySnapshot.name, PropertySnapshot.category)
+        .where(PropertySnapshot.batch_id == property_batch.id)
+    ).all()
+    property_names = {row.property_id: row.name for row in properties}
+    categories = {row.property_id: row.category for row in properties}
+
+    def is_garage(property_id: str) -> bool:
+        return is_parking(categories.get(property_id), property_names.get(property_id, property_id))
+
     asked = [row for key, rows in inquiries.items() if key in stays for row in rows]
     listed = [row for key, rows in other_inquiries.items() if key in stays for row in rows]
     locators = {row.locator for row in asked + listed}
@@ -322,8 +330,9 @@ def retention_view(
     needle = fold(q)
     items = []
     hidden = Counter()
-    for key, rows in stays.items():
-        if key in returning or len(rows) < min_stays:
+    for key, booked in stays.items():
+        rows = [row for row in booked if not is_garage(row.property_id)]
+        if key in returning or not rows or len(rows) < min_stays:
             continue
         channels = [channel_of(row.portal) for row in rows]
         main_channel = _mode(channels)
@@ -378,7 +387,7 @@ def retention_view(
                 }
                 for row in sorted(other_inquiries.get(key, []), key=lambda row: row.start_date)
             ],
-            # Every counted stay, newest first, so the row can unfold its history.
+            # Every stay, garages included, newest first, so the row can unfold its history.
             "history": [
                 {
                     "locator": row.locator,
@@ -388,13 +397,14 @@ def retention_view(
                     "guests": row.adults + row.children + row.infants,
                     "property_id": row.property_id,
                     "property_name": property_names.get(row.property_id, row.property_id),
+                    "is_garage": is_garage(row.property_id),
                     "status": row.status,
                     "channel": channel_of(row.portal),
                     "portal": row.portal,
                     "created_on": row.created_on,
                     "total": row.total,
                 }
-                for row in sorted(rows, key=lambda row: (row.start_date, row.locator), reverse=True)
+                for row in sorted(booked, key=lambda row: (row.start_date, row.locator), reverse=True)
             ],
             **{
                 field: customer.get(field)

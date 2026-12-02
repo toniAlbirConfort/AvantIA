@@ -342,3 +342,53 @@ def test_requests_outside_the_month_range_are_listed(asked):
     }]
     assert by_name["iris mar"]["inquiries"][0]["note"] == "15.11 DESESTIMADA sin respuesta"
     assert "01/03/2026 · Para revisar (acción pendiente)" in retention_csv(result["items"])
+
+
+def test_garages_are_listed_but_not_counted(db):
+    from app.models import PropertySnapshot
+
+    properties = ImportBatch(dataset="properties", source="upload", filename="p.csv",
+                             checksum="props", status="valid")
+    db.add(properties)
+    db.flush()
+    for property_id, name, category in (
+        ("APT", "AVDA. BLQ.A - 1ºA", "Apartamento"),
+        ("G1", "Plaza 1", "Garaje"),
+        ("G2", "Garaje Avda.- 18", ""),  # no category: the name tells
+    ):
+        db.add(PropertySnapshot(
+            batch_id=properties.id, source_row=1, row_hash=property_id, property_id=property_id,
+            name=name, status_original="Activado", active=True, category=category,
+            capacity=4, building=None, city="Albir",
+        ))
+    batch = ImportBatch(dataset="reservations", source="upload", filename="r.csv",
+                        checksum="res", status="valid")
+    db.add(batch)
+    db.flush()
+    for locator, name, property_id, start, nights, total in (
+        ("APT-1", "Roland Carlquist", "APT", date(2024, 12, 2), 30, 2800),
+        ("G1-1", "Roland Carlquist", "G1", date(2024, 12, 2), 30, 150),
+        # The garage is the latest booking: it must not become the latest stay.
+        ("G2-1", "Roland Carlquist", "G2", date(2025, 12, 3), 32, 150),
+        ("G1-2", "Solo Garaje", "G1", date(2025, 3, 1), 10, 100),
+    ):
+        db.add(ReservationSnapshot(
+            batch_id=batch.id, source_row=1, row_hash=locator, locator=locator,
+            property_id=property_id, status_original="paid", status="paid",
+            created_on=date(start.year, 1, 10), start_date=start, end_date=start,
+            nights=nights, adults=1, children=0, infants=0, display_name=name,
+            portal="Albir Confort", total=total, net=total, tax=0, paid=total, pending=0,
+        ))
+    db.commit()
+
+    result = retention_view(db, target_year=TARGET)
+    assert [item["key"] for item in result["items"]] == ["roland carlquist"]
+    roland = result["items"][0]
+    assert (roland["stays"], roland["nights"], roland["total"]) == (1, 30, 2800)
+    assert roland["years"] == [2024]
+    assert roland["last_locator"] == "APT-1"
+    assert roland["property_name"] == "AVDA. BLQ.A - 1ºA"
+    assert [(stay["locator"], stay["is_garage"]) for stay in roland["history"]] == [
+        ("G2-1", True), ("G1-1", True), ("APT-1", False),
+    ]
+    assert retention_view(db, target_year=TARGET, min_stays=2)["items"] == []

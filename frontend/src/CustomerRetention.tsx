@@ -98,6 +98,8 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
   const [retryKey, setRetryKey] = useState(0)
   const [selected, setSelected] = useState<CustomerSummary | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Garages never count as stays; one switch for every row, hidden by default.
+  const [showGarages, setShowGarages] = useState(false)
   const requestVersion = useRef(0)
   const closePanel = useCallback(() => setSelected(null), [])
 
@@ -312,6 +314,8 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
           </>
           const open = expanded.has(item.key)
           const panelId = `stays-${item.key.replace(/[^a-z0-9]+/g, '-')}`
+          const garages = item.history.filter(stay => stay.is_garage).length
+          const shownStays = showGarages ? item.history : item.history.filter(stay => !stay.is_garage)
           const layout = 'grid w-full gap-2 px-5 py-4 text-left xl:grid-cols-[minmax(12rem,2fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)_minmax(7rem,0.8fr)_minmax(12rem,1.6fr)_1.5rem] xl:items-center xl:gap-4'
           return <li key={item.key} className={`overflow-hidden rounded-md border border-border border-l-4 bg-card transition-colors motion-reduce:transition-none ${open ? 'border-l-brand-orange' : 'border-l-border hover:border-l-brand-orange'}`}>
             <DisclosureRow className={`${layout} rounded-md hover:bg-accent`} open={open} onToggle={() => toggleGuest(item.key)} controls={panelId} label={`${open ? 'Ocultar' : 'Ver'} estancias de ${item.display_name}`} toggleClassName="justify-self-start xl:justify-self-end" toggle={<>
@@ -321,17 +325,20 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
               {content}
             </DisclosureRow>
             {open && <div id={panelId} className="border-t border-border bg-background/60 px-5 py-4">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Estancias contadas ({item.history.length})</p>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Estancias contadas ({item.stays}){garages > 0 && !showGarages && <span className="font-normal normal-case tracking-normal"> · {garages} {garages === 1 ? 'garaje oculto' : 'garajes ocultos'}</span>}</p>
+                {garages > 0 && <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" className="size-4 accent-primary" checked={showGarages} onChange={event => setShowGarages(event.target.checked)} />Mostrar garajes ({garages})</label>}
+              </div>
               <div className="overflow-x-auto">
                 <Table className="min-w-[48rem]">
                   <TableHeader><TableRow>
                     <TableHead>Entrada – salida</TableHead><TableHead className="text-right">Noches</TableHead><TableHead className="text-right">Personas</TableHead><TableHead>Alojamiento</TableHead><TableHead>Localizador</TableHead><TableHead>Canal</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Importe</TableHead><TableHead>Reservada el</TableHead>
                   </TableRow></TableHeader>
-                  <TableBody>{item.history.map(stay => <TableRow key={stay.locator}>
+                  <TableBody>{shownStays.map(stay => <TableRow key={stay.locator} className={stay.is_garage ? 'text-muted-foreground' : undefined}>
                     <TableCell className="whitespace-nowrap">{shortDate(stay.start_date)} – {shortDate(stay.end_date)}</TableCell>
                     <TableCell className="text-right tabular-nums">{stay.nights}</TableCell>
                     <TableCell className="text-right tabular-nums">{stay.guests}</TableCell>
-                    <TableCell className="max-w-56 truncate" title={stay.property_name || undefined}>{stay.property_name || stay.property_id}</TableCell>
+                    <TableCell className="max-w-56 truncate" title={stay.is_garage ? `${stay.property_name || stay.property_id} · garaje, no cuenta como estancia` : stay.property_name || undefined}>{stay.is_garage && <Badge className="mr-1.5 bg-muted font-medium text-muted-foreground">Garaje</Badge>}{stay.property_name || stay.property_id}</TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-xs">{stay.locator}</TableCell>
                     <TableCell title={stay.portal || undefined}>{stay.channel}</TableCell>
                     <TableCell><Status value={stay.status} /></TableCell>

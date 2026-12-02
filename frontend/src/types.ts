@@ -224,7 +224,7 @@ export type RetentionInquiry = {
 }
 export type RetentionStay = {
   locator: string; start_date: string; end_date: string; nights: number; guests: number
-  property_id: string; property_name: string | null; status: string; channel: string
+  property_id: string; property_name: string | null; is_garage: boolean; status: string; channel: string
   portal: string | null; created_on: string | null; total: string
 }
 export type RetentionResponse = {
