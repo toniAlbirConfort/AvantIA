@@ -9,9 +9,11 @@ and a Booking one for the same guest). The link quality travels with every row s
 nobody contacts the wrong person: ``exact`` (one person, perhaps several records),
 ``ambiguous`` (several people) or ``none``.
 
-Information requests for the target year count too (app.followups): one still being
-worked on hides the guest, who is already talking to us; a dismissed or lapsed one keeps
-the guest on the list with the request and the team's note, so the offer can build on it.
+Information requests for the target year count too (app.followups): a guest who asked
+for it, or asked that year for later dates, is no one to win back for that year while the
+request is being worked on or once the team dismissed it, so the guest leaves the list and
+its campaigns. Requests that lapsed without either keep the guest on the list with the
+request and the team's note. Requests for other years never hide anyone.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, channel_of
 from app.customers import fold, is_ota_email
-from app.followups import followup_kind, followups_for, inquiry_is_open
+from app.followups import followup_kind, followups_for, inquiry_state
 from app.models import Customer, PropertySnapshot, ReservationDetail
 from app.planning import consolidated_reservations, latest_source_batch
 
@@ -233,6 +235,7 @@ def retention_view(
         "target_year": target, "base_years": years, "channels": list(CHANNELS),
         "summary": {
             "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
+            "dismissed_inquiries": 0,
         },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
@@ -297,15 +300,20 @@ def retention_view(
         select(ReservationDetail.locator, ReservationDetail.comments)
         .where(ReservationDetail.locator.in_(locators))
     ).all())
-    open_inquiry = {
-        fold(row.display_name) for row in asked
-        if inquiry_is_open(row.start_date, statuses.get(row.locator), notes.get(row.locator), today)
-    }
+    # Why a guest leaves the list: a request in progress wins over a dismissed one.
+    hidden_by: dict[str, str] = {}
+    for row in asked:
+        state = inquiry_state(
+            row.start_date, statuses.get(row.locator), notes.get(row.locator), today
+        )
+        key = fold(row.display_name)
+        if state == "open" or (state == "dismissed" and key not in hidden_by):
+            hidden_by[key] = state
 
     index = _customer_index(db)
     needle = fold(q)
     items = []
-    open_inquiries = 0
+    hidden = Counter()
     for key, rows in stays.items():
         if key in returning or len(rows) < min_stays:
             continue
@@ -323,8 +331,8 @@ def retention_view(
             continue
         if contact == "opt_in" and not (customer.get("email") and customer.get("email_opt_in")):
             continue
-        if key in open_inquiry:
-            open_inquiries += 1
+        if key in hidden_by:
+            hidden[hidden_by[key]] += 1
             continue
         latest = max(rows, key=lambda row: row.start_date)
         main_property = _mode([row.property_id for row in rows])
@@ -351,7 +359,7 @@ def retention_view(
                 }
                 for row in sorted(other_bookings.get(key, []), key=lambda row: row.start_date)
             ],
-            # Dismissed or lapsed requests for the target year, with the team's note.
+            # Lapsed requests for the target year, with the team's note.
             "inquiries": [
                 {
                     "locator": row.locator, "start_date": row.start_date,
@@ -399,7 +407,8 @@ def retention_view(
             "linked": sum(1 for item in items if item["match"] == "exact"),
             "with_email": sum(1 for item in items if item["email"]),
             "opt_in": sum(1 for item in items if item["email"] and item["email_opt_in"]),
-            "open_inquiries": open_inquiries,
+            "open_inquiries": hidden["open"],
+            "dismissed_inquiries": hidden["dismissed"],
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())

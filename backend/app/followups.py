@@ -58,21 +58,19 @@ def followup_kind(status: str | None) -> str | None:
     return "other"
 
 
-def inquiry_is_open(
+def inquiry_state(
     start_date: date, status: str | None, comment: str | None, today: date
-) -> bool:
-    """Whether a request is still being worked on, so the guest is not one to win back.
+) -> str:
+    """``dismissed``, ``open`` or ``lapsed`` for an information request.
 
-    Requests for dates already reached are lost leads whatever their status. A dismissed
-    status closes it; any other read status keeps it open. Requests not read yet fall back
-    to the team's note in the comments.
+    A dismissed status closes the request whatever its dates. Requests not read yet fall
+    back to the team's note in the comments ("DESESTIMADA"). Any other request is open
+    while its dates are still to come, and lapsed once they are reached.
     """
-    if start_date < today:
-        return False
     kind = followup_kind(status)
-    if kind is not None:
-        return kind != "dismissed"
-    return not DISMISSED_NOTE.search(comment or "")
+    if kind == "dismissed" or (kind is None and DISMISSED_NOTE.search(comment or "")):
+        return "dismissed"
+    return "open" if start_date >= today else "lapsed"
 
 
 def _utc(value: datetime) -> datetime:
