@@ -104,7 +104,7 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert by_name["toni vuelve"]["match"] == "none"
     assert result["summary"] == {
         "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
-        "dismissed_inquiries": 0,
+        "dismissed_inquiries": 0, "lapsed_inquiries": 0,
     }
 
 
@@ -315,26 +315,30 @@ def asked(db):
 
 def test_information_requests_this_year(asked):
     result = retention_view(asked, target_year=TARGET, today=TODAY)
+    # Whoever asked for information for this year is no one to win back, whatever its status.
+    assert result["items"] == []
+    summary = result["summary"]
+    assert summary["open_inquiries"] == 3  # Geirid, Hugo, Kai
+    assert summary["dismissed_inquiries"] == 2  # Carol by status, Iris by note
+    assert summary["lapsed_inquiries"] == 1  # Jon: March dates gone, never dismissed
+
+    # A request only counts for its arrival year: Carol's December 2026 stay (ending in
+    # January 2027) no longer hides her in 2027.
+    later = retention_view(asked, target_year=TARGET + 1, today=TODAY)
+    assert "carol hadley" in {item["key"] for item in later["items"]}
+
+
+def test_requests_outside_the_month_range_are_listed(asked):
+    # Only May-June stays: the requests for other months of the year are listed, not hidden.
+    result = retention_view(asked, target_year=TARGET, today=TODAY, month_from=5, month_to=6)
     by_name = {item["key"]: item for item in result["items"]}
-    # Only Jon's request lapsed without being dismissed: he stays, with his request.
-    assert set(by_name) == {"jon gil"}
-    assert result["summary"]["open_inquiries"] == 3  # Geirid, Hugo, Kai
-    assert result["summary"]["dismissed_inquiries"] == 2  # Carol by status, Iris by note
+    assert set(by_name) == {"hugo lago", "geirid haugli", "iris mar", "jon gil", "kai sol"}
+    assert result["summary"]["open_inquiries"] == 0
+    assert by_name["kai sol"]["inquiries"] == []  # a 2027 request is not for this year
     assert by_name["jon gil"]["inquiries"] == [{
         "locator": "L-9", "start_date": date(TARGET, 3, 1), "end_date": date(TARGET, 3, 5),
         "created_on": date(TARGET, 2, 1), "follow_status": "Para revisar (acción pendiente)",
         "follow_kind": "pending", "note": None,
     }]
+    assert by_name["iris mar"]["inquiries"][0]["note"] == "15.11 DESESTIMADA sin respuesta"
     assert "01/03/2026 · Para revisar (acción pendiente)" in retention_csv(result["items"])
-
-    # Requests only count for their own year: next year Carol is one to win back again.
-    later = retention_view(asked, target_year=TARGET + 1, today=TODAY)
-    assert "carol hadley" in {item["key"] for item in later["items"]}
-
-
-def test_requests_outside_the_month_range_do_not_hide(asked):
-    # Only May-June stays: none of the requests falls in range.
-    result = retention_view(asked, target_year=TARGET, today=TODAY, month_from=5, month_to=6)
-    keys = {item["key"] for item in result["items"]}
-    assert {"hugo lago", "geirid haugli", "iris mar", "jon gil", "kai sol"} == keys
-    assert result["summary"]["open_inquiries"] == 0
