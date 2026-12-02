@@ -7,6 +7,7 @@ $importPath = Join-Path $localAvantiaPath 'AvantioImports'
 $logPath = Join-Path $localAvantiaPath 'avantio-sync.log'
 $pythonPath = Join-Path $localAvantiaPath 'HostRunner\Scripts\python.exe'
 $exportModule = 'app.avantio_chrome_export'
+$followupModule = 'app.avantio_followup_fetch'
 $syncCli = 'app.reservation_sync_cli'
 $composeFiles = @('-f', 'compose.yaml', '-f', 'compose.prod.yaml')
 $lastAttemptAt = $null
@@ -87,6 +88,9 @@ function Clear-StaleImportFiles {
     Get-ChildItem -LiteralPath $importPath -File -Filter 'avantio-*.csv' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -lt $cutoff } |
         Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $importPath -File -Filter 'avantio-followup-*.json' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -lt $cutoff } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $importPath -Directory -Filter 'avantio-download-*' -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -lt $cutoff } |
         ForEach-Object {
@@ -97,6 +101,65 @@ function Clear-StaleImportFiles {
                 Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
+}
+
+# Reads the "Estado seguimiento" of information requests from their detail pages in the
+# dedicated Chrome (read only: GET requests, no clicks). The worker builds the queue and
+# stores the results; a failure here is logged and never fails the reservations sync.
+function Invoke-FollowupCapture {
+    param(
+        [Parameter(Mandatory)][ValidateSet('forward', 'backfill')][string] $Mode,
+        [Parameter(Mandatory)][int] $Limit
+    )
+    if ($Limit -le 0) { return }
+    $token = [guid]::NewGuid().ToString('N')
+    $queueName = "avantio-followup-$token-queue.json"
+    $resultName = "avantio-followup-$token-result.json"
+    $hostQueue = Join-Path $importPath $queueName
+    $hostResult = Join-Path $importPath $resultName
+    try {
+        Invoke-ComposeWorker -Arguments @(
+            'followup-queue', '--mode', $Mode, '--limit', [string]$Limit,
+            '--output', ('/run/avantio-import/' + $queueName)
+        ) | Out-Null
+        if (-not (Test-Path -LiteralPath $hostQueue -PathType Leaf)) {
+            Write-SyncLog -Message "Seguimiento ($Mode): el worker no preparó la cola."
+            return
+        }
+        $fetchOutput = & $pythonPath -m $followupModule --input $hostQueue --output $hostResult 2>&1
+        $fetchExitCode = $LASTEXITCODE
+        if (Test-Path -LiteralPath $hostResult -PathType Leaf) {
+            $storeOutput = Invoke-ComposeWorker -Arguments @(
+                'followup-store', ('/run/avantio-import/' + $resultName)
+            )
+            $summary = @($storeOutput | ForEach-Object { [string]$_ }) -join ' '
+            Write-SyncLog -Message "Seguimiento ($Mode): $summary"
+        }
+        if ($fetchExitCode -ne 0) {
+            $safeMessage = @($fetchOutput | ForEach-Object { [string]$_ }) -join ' '
+            if (-not $safeMessage -or $safeMessage -match 'https?://|Traceback|password') {
+                $safeMessage = 'La lectura del estado de seguimiento se detuvo.'
+            }
+            $safeMessage = $safeMessage -replace '[\r\n]+', ' '
+            if ($safeMessage.Length -gt 300) { $safeMessage = $safeMessage.Substring(0, 300) }
+            Write-SyncLog -Message "Seguimiento ($Mode) detenido: $safeMessage"
+        }
+    } catch {
+        Write-SyncLog -Message "Seguimiento ($Mode) fallido: $([string]$_.Exception.Message)"
+    } finally {
+        Remove-Item -LiteralPath $hostQueue -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $hostResult -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-FollowupLimit {
+    param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][int] $Default)
+    $value = 0
+    $text = Get-DotEnvValue -Name $Name -Default ([string]$Default)
+    if ([int]::TryParse($text, [ref]$value) -and $value -ge 0 -and $value -le 1000) {
+        return $value
+    }
+    return $Default
 }
 
 function Invoke-AvantioSync {
@@ -188,6 +251,15 @@ while ($true) {
         $lastAttemptAt = $now
         Clear-StaleImportFiles
         $lastRunSucceeded = Invoke-AvantioSync
+        if ($lastRunSucceeded) {
+            # Right after the export, while the session is fresh. The history is read only
+            # at night, in batches, so Avantio sees a few hundred pages per night at most.
+            Invoke-FollowupCapture -Mode forward -Limit (Get-FollowupLimit -Name 'AVANTIO_FOLLOWUP_LIMIT' -Default 150)
+            $hour = [DateTime]::Now.Hour
+            if ($hour -ge 1 -and $hour -lt 6) {
+                Invoke-FollowupCapture -Mode backfill -Limit (Get-FollowupLimit -Name 'AVANTIO_FOLLOWUP_BACKFILL_LIMIT' -Default 300)
+            }
+        }
     }
     Start-Sleep -Seconds 30
 }

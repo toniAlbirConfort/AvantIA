@@ -642,6 +642,24 @@ class ReservationDetail(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ReservationFollowup(Base):
+    """Avantio's "Estado seguimiento" of an information request (one row per locator).
+
+    The CSV export does not carry it: the server's dedicated Chrome reads it from the
+    request's detail page (app.avantio_followup_fetch) and the worker stores it here.
+    ``status`` is Avantio's text as shown ("Para revisar (acción pendiente)", "Desestimado -
+    sin seguimiento"...); failed reads keep the last good status and count ``failures``.
+    """
+
+    __tablename__ = "reservation_followups"
+    locator: Mapped[str] = mapped_column(String(150), primary_key=True)
+    status: Mapped[str | None] = mapped_column(String(120))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(200))
+
+
 class MailingCampaign(Base):
     """A win-back email campaign prepared from the "Clientes a recuperar" filters.
 
