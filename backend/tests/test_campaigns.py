@@ -77,13 +77,15 @@ def data(db):
                         checksum="res", status="valid")
     db.add(batch)
     db.flush()
-    # Everyone last came in 2025 except Old Timer (2023); Ana also came in July 2024.
-    stays = [("Ana García", 2024, 7), ("Ana García", 2025, 8), ("Jan de Vries", 2025, 8),
+    # Everyone last came in 2025 except Old Timer (2023). Ana usually stays in P1 (July
+    # 2023 and 2024) but last came to P2 (August 2025).
+    stays = [("Ana García", 2024, 7, "P1"), ("Ana García", 2025, 8, "P2"),
+             ("Ana García", 2023, 7, "P1"), ("Jan de Vries", 2025, 8),
              ("Tom Smith", 2025, 8), ("Mar Sol", 2025, 8), ("Eva Ota", 2025, 8),
              ("Ola Nord", 2025, 8), ("Nadie Conocido", 2025, 8), ("Old Timer", 2023, 8)]
-    for index, (name, year, month) in enumerate(stays):
+    for index, (name, year, month, *rest) in enumerate(stays):
         add_reservation(db, batch.id, f"L-{index}", name, date(year, month, 1),
-                        date(year, month, 8))
+                        date(year, month, 8), property_id=rest[0] if rest else "P1")
     # 2026: P1 is taken the week of 4 July; P2 the week of 1 August.
     add_reservation(db, batch.id, "F-1", "Otro Cliente", date(2026, 7, 4), date(2026, 7, 11))
     add_reservation(db, batch.id, "F-2", "Otro Cliente", date(2026, 8, 1), date(2026, 8, 8),
@@ -126,22 +128,26 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     body = response.json()
     audience = body["audience"]
     assert audience["candidates"] == 8
-    assert audience["included"] == 3  # Ana, Jan and Ola
+    assert audience["included"] == 5  # Ana, Jan, Tom, Ola and Old Timer
     reasons = {item["reason"]: item["count"] for item in audience["reasons"]}
-    assert reasons == {
-        "no_match": 1, "ambiguous": 1, "ota_email": 1, "no_opt_in": 1, "older_stay": 1,
-    }
+    assert reasons == {"no_match": 1, "ambiguous": 1, "ota_email": 1}
     rows = {
         row.display_name: row for row in data.scalars(select(MailingRecipient))
     }
     assert rows["Ana García"].email == "ana@example.test"
     assert rows["Ana García"].language == "es"
     assert rows["Ana García"].first_name == "Ana"
-    assert rows["Ana García"].data["stays"] == 2
+    assert rows["Ana García"].data["stays"] == 3
+    # Without "Newsletters" in Avantio the guest is still written to; the flag is kept.
+    assert rows["Tom Smith"].status == "included"
+    assert rows["Tom Smith"].data["email_opt_in"] is False
+    assert rows["Ana García"].data["email_opt_in"] is True
     assert rows["Ana García"].data["months"] == [7, 8]
     assert rows["Ana García"].data["property_id"] == "P1"
-    # Only guests who last came the year before the target year are written to.
-    assert rows["Old Timer"].exclusion_reason == "older_stay"
+    # However long ago they came, the email recalls their last stay and its apartment.
+    assert rows["Old Timer"].status == "included"
+    assert rows["Ana García"].data["last_property_id"] == "P2"
+    assert rows["Ana García"].data["last_property_name"] == "Casa P2"
     # Unknown languages get the English text.
     assert rows["Ola Nord"].language == "en"
     assert rows["Ola Nord"].language_raw == "Sueco"
@@ -163,13 +169,13 @@ def test_manual_exclusion_survives_rebuild_and_suppression_applies(client, data)
     response = client.patch(
         f"/api/campaigns/{campaign['id']}/recipients/{jan.id}", json={"excluded": True}
     )
-    assert response.json()["audience"]["included"] == 2
+    assert response.json()["audience"]["included"] == 4
     data.add(MailingSuppression(email="ana@example.test", reason="unsubscribe"))
     data.commit()
     rebuilt = client.post(f"/api/campaigns/{campaign['id']}/audience").json()["audience"]
     reasons = {item["reason"]: item["count"] for item in rebuilt["reasons"]}
     assert reasons["manual"] == 1 and reasons["suppressed"] == 1
-    assert rebuilt["included"] == 1
+    assert rebuilt["included"] == 3
     # A legal exclusion cannot be undone from the screen.
     ana = data.scalar(select(MailingRecipient).where(
         MailingRecipient.display_name == "Ana García"
@@ -190,7 +196,7 @@ def test_preview_is_personalised_and_escaped(client, data):
     assert preview["language"] == "es"
     assert preview["to"] == "ana@example.test"
     assert "Hola, Ana:" in preview["html"]
-    assert "agosto de 2025" in preview["text"]
+    assert "recibirte en Casa P2 en agosto de 2025" in preview["text"]
     # Availability campaigns carry no discount unless the operator adds one.
     assert campaign["offer"]["code"] == ""
     assert "Tu ventaja exclusiva" not in preview["html"]
@@ -277,11 +283,11 @@ def test_windows_are_validated_and_matched_to_each_guest(client, data):
     # Ana usually comes in July and August: those come first, in date order.
     chosen = {item["start"]: item for item in preview["windows"]}
     assert list(chosen) == ["2026-05-02", "2026-07-04", "2026-08-01"]
-    assert chosen["2026-08-01"]["own_free"] is True  # P1 is free that week.
-    assert chosen["2026-07-04"]["own_free"] is False
+    assert chosen["2026-07-04"]["own_free"] is True  # P2, her last apartment, is free.
+    assert chosen["2026-08-01"]["own_free"] is False  # P2 is taken that week.
     assert "Fechas libres para ti" in preview["html"]
     assert "Del 1 al 8 de agosto de 2026" in preview["html"]
-    assert "Casa P1 está libre" in preview["html"]
+    assert "Casa P2 está libre" in preview["html"]
     assert "Apartamentos disponibles en Albir" in preview["html"]
     assert "FECHAS LIBRES PARA TI" in preview["text"]
     assert not preview["warnings"]

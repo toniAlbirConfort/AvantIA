@@ -323,7 +323,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Metric label="Candidatos" value={audience.candidates} detail="Huéspedes que cumplen los filtros" />
-        <Metric label="Recibirán el email" value={audience.included} detail="Ficha única, email propio y aceptan campañas" tone="text-success-ink" />
+        <Metric label="Recibirán el email" value={audience.included} detail="Ficha única y email propio" tone="text-success-ink" />
         <Metric label="Excluidos" value={audience.excluded} detail="Por ley, por datos o a mano" />
         <Metric label="Idiomas" value={audience.languages.length} detail={fallbackCount ? `${integer.format(fallbackCount)} reciben la versión en inglés` : 'Todos con texto en su idioma'} />
       </div>
@@ -331,7 +331,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
         <Card className="p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Por qué se excluye a los demás</h3>
           {audience.reasons.length ? <ul className="grid gap-1.5 text-sm">{audience.reasons.map(item => <li key={item.reason} className="flex items-center justify-between gap-3"><span>{item.label}</span><strong className="font-semibold tabular-nums">{integer.format(item.count)}</strong></li>)}</ul> : <p className="text-sm text-muted-foreground">Nadie queda excluido.</p>}
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">Solo se escribe a quien tiene una única ficha de cliente, un email propio (no el de Booking o Airbnb) y acepta recibir campañas. Las bajas se respetan siempre.</p>
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">Se escribe a quien tiene una única ficha de cliente y un email propio (no el de Booking o Airbnb), marque o no «Newsletters» en Avantio. Cada email lleva su enlace de baja y las bajas se respetan siempre.</p>
         </Card>
         <Card className="p-4">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Idioma de los destinatarios</h3>
@@ -519,7 +519,7 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
               <TableCell className="max-w-72"><strong className="block truncate font-semibold" title={item.display_name}>{item.display_name}</strong><small className="block truncate text-xs text-muted-foreground">{item.email || 'Sin email'}</small></TableCell>
               <TableCell className="text-sm">{item.language_raw || '—'}{!item.language_known && <small className="block text-xs text-muted-foreground">recibe inglés</small>}</TableCell>
               <TableCell className="whitespace-nowrap text-sm tabular-nums">{item.stays} {item.stays === 1 ? 'estancia' : 'estancias'}<small className="block text-xs text-muted-foreground">{item.years.join(', ')}{item.months?.length ? ` · suele venir en ${monthList(item.months)}` : ''}</small></TableCell>
-              <TableCell className="max-w-64 text-sm">{formatDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.property_name || undefined}>{item.property_name || '—'}</small></TableCell>
+              <TableCell className="max-w-64 text-sm">{formatDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.last_property_name || item.property_name || undefined}>{item.last_property_name || item.property_name || '—'}</small></TableCell>
               {status === 'excluded' && <TableCell className="text-sm">{item.exclusion_label}</TableCell>}
               <TableCell className="text-right"><div className="flex justify-end gap-1">
                 {(item.status === 'included' || item.exclusion_reason === 'manual') && <Button type="button" variant="ghost" size="sm" onClick={() => onShow(item)}><Eye size={15} aria-hidden="true" /> Ver email</Button>}

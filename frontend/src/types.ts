@@ -291,7 +291,7 @@ export type CampaignRecipient = {
   exclusion_reason: string | null; exclusion_label: string | null; avantio_id: string | null
   years: number[]; stays: number; nights: number; total: string; last_stay_start: string
   last_stay_end: string; property_name: string | null; channel: string | null; country: string | null
-  language_known: boolean; months?: number[]
+  language_known: boolean; months?: number[]; last_property_name?: string | null
 }
 export type CampaignPreview = {
   language: CampaignLanguage; requested_language: string; sample: boolean; from: string; to: string | null

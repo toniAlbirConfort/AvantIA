@@ -121,14 +121,15 @@ def pick_windows(
 ) -> list[dict]:
     """The windows to show a guest, in date order, with whether their apartment is free.
 
-    Their usual months come first, then windows where their usual apartment is free.
+    Their usual months come first, then windows where the apartment of their last stay
+    (the one the email recalls) is free.
     Windows without any free apartment are never offered. Without availability data
     (a preview outside the database) every window counts as open.
     """
     months = set(guest.get("months") or [])
     if not months and guest.get("last_stay_start"):
         months = {date.fromisoformat(guest["last_stay_start"]).month}
-    own = guest.get("property_id")
+    own = guest.get("last_property_id") or guest.get("property_id")
     ranked = []
     for window in windows:
         info = (availability or {}).get(window["id"])
