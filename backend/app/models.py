@@ -674,6 +674,10 @@ class MailingCampaign(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150))
     status: Mapped[str] = mapped_column(String(30), default="draft")
+    # Which proposed texts the campaign started from: "recovery" or "escape".
+    template: Mapped[str] = mapped_column(
+        String(30), default="recovery", server_default="recovery"
+    )
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
     content: Mapped[dict] = mapped_column(JSON, default=dict)
     offer: Mapped[dict] = mapped_column(JSON, default=dict)

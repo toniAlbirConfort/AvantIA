@@ -33,11 +33,16 @@ function periodLabel(from: number, to: number) {
   if (!from) return ''
   return from === to ? monthName(from) : `de ${monthName(from)} a ${monthName(to)}`
 }
-// Short form that reads well after "para": "enero de 2026", "diciembre–febrero de 2026".
+// Short form that reads well after "para": "enero de 2026", "julio–agosto de 2026".
+// A range that wraps over the new year is one season: "diciembre de 2026 a enero de 2027".
 function periodFor(from: number, to: number, year: number) {
   if (!from) return String(year)
+  if (from > to) return `${monthName(from)} de ${year} a ${monthName(to)} de ${year + 1}`
   return `${from === to ? monthName(from) : `${monthName(from)}–${monthName(to)}`} de ${year}`
 }
+
+// "invierno 2025-26": the season a reference year stands for when the months wrap.
+const seasonOf = (year: number) => `${year}-${String(year + 1).slice(-2)}`
 
 function guestCount(count: number) {
   return count === 1 ? '1 huésped' : `${count} huéspedes`
@@ -62,7 +67,7 @@ function shortDate(value: string) {
   return new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${value}T12:00:00Z`))
 }
 
-function yearList(years: number[]) {
+function yearList(years: (number | string)[]) {
   if (years.length < 2) return years.join('')
   return `${years.slice(0, -1).join(', ')} y ${years[years.length - 1]}`
 }
@@ -200,7 +205,8 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
   const lastYear = Math.max(currentYear + YEARS_AHEAD, ...counts.keys())
   const yearOptions = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => firstYear + index)
   const countLabel = (year: number) => counts.get(year) ? `${integer.format(counts.get(year)!)} reservas` : 'sin reservas'
-  const yearsLabel = baseYears.length ? yearList(baseYears) : 'ningún año'
+  const wraps = monthFrom > 0 && monthTo < monthFrom
+  const yearsLabel = baseYears.length ? (wraps ? `las temporadas ${yearList(baseYears.map(seasonOf))}` : yearList(baseYears)) : 'ningún año'
   const filtersChanged = minStays !== '1' || !!channel || contact !== 'any' || !!search
 
   return <div className="grid gap-5">
@@ -224,7 +230,7 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
             const allowed = year < targetYear
             const pressed = allowed && baseYears.includes(year)
             return <Button key={year} type="button" variant={pressed ? 'secondary' : 'outline'} aria-pressed={pressed} disabled={!allowed} title={allowed ? undefined : `Tiene que ser anterior a ${targetYear}`} className={`h-auto min-w-20 flex-col gap-0 px-3 py-1.5 ${pressed ? 'border-brand-orange/50 bg-brand-orange/15 text-brand-orange-ink hover:bg-brand-orange/25' : ''}`} onClick={() => toggleYear(year)}>
-              <span className="text-sm font-semibold">{year}</span>
+              <span className="text-sm font-semibold">{wraps ? seasonOf(year) : year}</span>
               <small className={`text-[0.68rem] font-normal ${counts.get(year) ? 'text-muted-foreground' : 'text-muted-foreground/70'}`}>{countLabel(year)}</small>
             </Button>
           })}</div>
@@ -241,14 +247,14 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
               </Select>
             </label>
           </div>
-          {monthFrom > 0 && monthTo < monthFrom && <p className="text-xs leading-5 text-muted-foreground">El periodo cruza el cambio de año: cada estancia cuenta en el año en que entra.</p>}
+          {wraps && <p className="text-xs leading-5 text-muted-foreground">El periodo cruza el cambio de año y cuenta como una sola temporada: {seasonOf(targetYear)} va de {monthName(monthFrom)} de {targetYear} a {monthName(monthTo)} de {targetYear + 1}. Cada año marcado es la temporada que empieza ese año.</p>}
         </fieldset>
         <ArrowRight size={20} aria-hidden="true" className="mt-9 hidden text-muted-foreground lg:block" />
         <label className="grid gap-2 text-xs">
           <span className="mb-1 font-semibold uppercase tracking-wide text-primary">2 · Sin reserva para</span>
           <Select value={String(targetYear)} onChange={event => changeTarget(Number(event.target.value))}>{yearOptions.filter(year => year > firstYear).map(year => <option key={year} value={year}>{year} · {countLabel(year)}</option>)}</Select>
           <span className="leading-5 text-muted-foreground">{period
-            ? <>Ya ha vuelto quien tiene una prerreserva, reserva confirmada o pagada con entrada {period} de {targetYear}. Si tiene reservas para otros meses de {targetYear}, se indica en su fila.</>
+            ? <>Ya ha vuelto quien tiene una prerreserva, reserva confirmada o pagada con entrada {wraps ? `entre ${periodFor(monthFrom, monthTo, targetYear)}` : `${period} de ${targetYear}`}. Si tiene reservas para otros meses, se indica en su fila.</>
             : <>Ya ha vuelto quien tiene una prerreserva, reserva confirmada o pagada con entrada en {targetYear}{targetYear <= currentYear ? `, o la hizo durante ${targetYear} para más adelante` : ''}.</>}</span>
         </label>
       </div>

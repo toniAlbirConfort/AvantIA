@@ -6,16 +6,18 @@ previewed. The only public endpoint is the unsubscribe link printed in each emai
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
+from app.campaign_export import export_brevo
 from app.campaign_windows import (
     WindowError,
     suggest_windows,
@@ -23,11 +25,13 @@ from app.campaign_windows import (
     window_availability,
 )
 from app.campaigns import (
-    DEFAULT_CONTENT,
+    DEFAULT_TEMPLATE,
     EXCLUSION_REASONS,
     FALLBACK_LANGUAGE,
     LANGUAGE_NAMES,
     LANGUAGES,
+    PUBLIC_ASSETS,
+    TEMPLATES,
     VARIABLES,
     CampaignError,
     audience_summary,
@@ -42,6 +46,7 @@ from app.campaigns import (
     validate_offer,
 )
 from app.config import get_settings
+from app.customers import fold
 from app.db import get_db
 from app.integrations import smtp_send_campaign_test
 from app.models import AuditEvent, MailingCampaign, MailingRecipient, User
@@ -62,13 +67,18 @@ class FiltersIn(BaseModel):
     month_to: int | None = Field(default=None, ge=1, le=12)
 
 
+Template = Literal["recovery", "escape"]
+
+
 class CampaignIn(BaseModel):
     name: str | None = Field(default=None, max_length=150)
+    template: Template = DEFAULT_TEMPLATE
     filters: FiltersIn
 
 
 class CampaignPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
+    template: Template | None = None
     content: dict[str, dict[str, str]] | None = None
     offer: dict[str, str] | None = None
     windows: list[dict[str, str]] | None = Field(default=None, max_length=50)
@@ -103,6 +113,7 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "id": campaign.id,
         "name": campaign.name,
         "status": campaign.status,
+        "template": campaign.template,
         "filters": campaign.filters,
         "content": campaign.content,
         "offer": campaign.offer,
@@ -117,7 +128,11 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "languages": [{"code": code, "label": LANGUAGE_NAMES[code]} for code in LANGUAGES],
         "fallback_language": FALLBACK_LANGUAGE,
         "variables": [{"name": name, "label": label} for name, label in VARIABLES.items()],
-        "defaults": DEFAULT_CONTENT,
+        "defaults": TEMPLATES.get(campaign.template, TEMPLATES[DEFAULT_TEMPLATE])["content"],
+        "templates": [
+            {"code": code, "label": item["label"], "content": item["content"]}
+            for code, item in TEMPLATES.items()
+        ],
     }
 
 
@@ -143,7 +158,7 @@ def list_campaigns(db: Db, user: Operator) -> dict:
     return {"items": [
         {
             "id": item.id, "name": item.name, "status": item.status,
-            "filters": item.filters,
+            "template": item.template, "filters": item.filters,
             "languages": sorted(item.content or {}),
             "offer": item.offer,
             "included": counts.get(item.id, {}).get("included", 0),
@@ -162,10 +177,14 @@ def create_campaign(payload: CampaignIn, db: Db, user: Operator) -> dict:
     if not filters["base_years"]:
         raise HTTPException(400, "Marca al menos un año en «Se alojaron en»")
     campaign = MailingCampaign(
-        name=(payload.name or "").strip() or default_name(filters),
+        name=(payload.name or "").strip() or default_name(filters, payload.template),
         status="draft",
+        template=payload.template,
         filters=filters,
-        content={code: dict(fields) for code, fields in DEFAULT_CONTENT.items()},
+        content={
+            code: dict(fields)
+            for code, fields in TEMPLATES[payload.template]["content"].items()
+        },
         offer=default_offer(),
         windows=[],
         created_by_id=user.id,
@@ -177,7 +196,10 @@ def create_campaign(payload: CampaignIn, db: Db, user: Operator) -> dict:
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400, str(exc)) from exc
-    _audit(db, user, "campaign.created", campaign, filters=filters | {"q": bool(filters["q"])})
+    _audit(
+        db, user, "campaign.created", campaign, template=payload.template,
+        filters=filters | {"q": bool(filters["q"])},
+    )
     db.commit()
     return _detail(db, campaign)
 
@@ -193,6 +215,8 @@ def update_campaign(campaign_id: int, payload: CampaignPatch, db: Db, user: Oper
     try:
         if payload.name is not None:
             campaign.name = payload.name.strip()
+        if payload.template is not None:
+            campaign.template = payload.template
         if payload.content is not None:
             campaign.content = validate_content(payload.content)
         if payload.offer is not None:
@@ -231,19 +255,17 @@ def delete_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
 
 
 @router.get("/api/campaigns/{campaign_id}/windows/suggestions")
-def window_suggestions(campaign_id: int, db: Db, user: Operator) -> dict:
-    """Weeks of the target year with free apartments, within the campaign's months."""
+def window_suggestions(
+    campaign_id: int, db: Db, user: Operator,
+    kind: Literal["weeks", "escapes"] = Query(default="weeks"),
+) -> dict:
+    """Free weeks or short breaks of the campaign's months (one season if they wrap)."""
     campaign = _campaign(db, campaign_id)
     filters = campaign.filters or {}
-    month_from, month_to = filters.get("month_from"), filters.get("month_to")
-    months = None
-    if month_from and month_to:
-        months = (
-            set(range(month_from, month_to + 1)) if month_from <= month_to
-            else set(range(month_from, 13)) | set(range(1, month_to + 1))
-        )
-    return suggest_windows(db, int(filters.get("target_year") or date.today().year),
-                           months=months)
+    return suggest_windows(
+        db, int(filters.get("target_year") or date.today().year),
+        month_from=filters.get("month_from"), month_to=filters.get("month_to"), kind=kind,
+    )
 
 
 def _recipient_view(row: MailingRecipient) -> dict:
@@ -423,6 +445,32 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
            recipient_id=payload.recipient_id, language=email["language"])
     db.commit()
     return {"ok": True, "to": payload.to, "subject": subject, "language": email["language"]}
+
+
+@router.get("/api/campaigns/{campaign_id}/export/brevo")
+def export_brevo_zip(campaign_id: int, db: Db, user: Operator) -> Response:
+    """ZIP to send the campaign from Brevo (see app/campaign_export.py). Sends nothing."""
+    campaign = _campaign(db, campaign_id)
+    try:
+        content, summary = export_brevo(db, campaign)
+    except CampaignError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _audit(db, user, "campaign.exported", campaign, target="brevo", **summary)
+    db.commit()
+    name = re.sub(r"[^a-z0-9]+", "-", fold(campaign.name)).strip("-") or "campana"
+    return Response(
+        content, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="brevo-{name}.zip"'},
+    )
+
+
+@router.get("/api/public/campaigns/assets/{name}")
+def campaign_asset(name: str) -> FileResponse:
+    """Letterhead and signature of exported emails, which link them instead of embedding."""
+    path = PUBLIC_ASSETS.get(name)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
 def _recipient_by_token(db: Session, token: str) -> MailingRecipient | None:

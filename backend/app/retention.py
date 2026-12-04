@@ -16,6 +16,10 @@ list and its campaigns. A request only counts for its arrival year, so a stay as
 December 2026 - January 2027 hides the guest in 2026 but not in 2027. With a month range,
 requests for other months of the target year are listed instead, like bookings.
 
+A month range that wraps over the new year (December-January) is one season: the target
+year 2026 means December 2026 to January 2027, and every reference year counts its own
+winter the same way (see ``season_year``).
+
 Garages and parking spaces are extras, not stays: they never count towards stays, nights,
 amount, years or the latest stay, and a guest who only rented garages is not listed. The
 history still carries them, flagged ``is_garage``, so the view can show them on demand.
@@ -207,6 +211,18 @@ def month_span(month_from: int | None, month_to: int | None) -> set[int] | None:
     return set(range(month_from, 13)) | set(range(1, month_to + 1))
 
 
+def season_year(day: date, month_from: int | None, month_to: int | None) -> int:
+    """The year a stay counts for: a range that wraps over the new year is one season.
+
+    With December-January, January 2027 belongs to the 2026 season (December 2026 to
+    January 2027), so the target year 2026 covers that whole winter, and so do the
+    reference years for theirs. Without a wrapping range it is the calendar year.
+    """
+    if month_from and month_to and month_from > month_to and day.month <= month_to:
+        return day.year - 1
+    return day.year
+
+
 def retention_view(
     db: Session,
     *,
@@ -265,24 +281,27 @@ def retention_view(
     def in_months(day: date) -> bool:
         return months is None or day.month in months
 
+    def season(day: date) -> int:
+        return season_year(day, month_from, month_to)
+
     for row in consolidated_reservations(db, batch).values():
         key = fold(row.display_name)
         if not key or key in PLACEHOLDER_NAMES:
             continue
         active = row.status in ACTIVE_STATUSES
         if row.status == "inquiry" and (
-            (row.start_date.year == target and in_months(row.start_date))
+            (season(row.start_date) == target and in_months(row.start_date))
             or (
                 months is None and row.start_date.year > target
                 and row.created_on and row.created_on.year == target
             )
         ):
             inquiries[key].append(row)
-        elif row.status == "inquiry" and row.start_date.year == target:
+        elif row.status == "inquiry" and season(row.start_date) == target:
             other_inquiries[key].append(row)
         if active and in_months(row.start_date):
-            per_year[row.start_date.year] += 1
-        if active and row.start_date.year == target:
+            per_year[season(row.start_date)] += 1
+        if active and season(row.start_date) == target:
             if in_months(row.start_date):
                 returning.add(key)
             else:
@@ -290,7 +309,7 @@ def retention_view(
         elif active and months is None and row.created_on and row.created_on.year == target:
             returning.add(key)
         elif (
-            row.status in SOLD_STATUSES and row.start_date.year in years
+            row.status in SOLD_STATUSES and season(row.start_date) in years
             and in_months(row.start_date)
         ):
             stays[key].append(row)
@@ -356,7 +375,7 @@ def retention_view(
         items.append({
             "key": key,
             "display_name": latest.display_name,
-            "years": sorted({row.start_date.year for row in rows}),
+            "years": sorted({season(row.start_date) for row in rows}),
             "stays": len(rows),
             "nights": sum(row.nights for row in rows),
             "total": sum((row.total for row in rows), Decimal(0)),

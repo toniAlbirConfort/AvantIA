@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth import hasher
-from app.campaign_windows import suggest_windows
+from app.campaign_windows import escape_candidates, season_bounds, suggest_windows
 from app.campaigns import is_ota_email, normalize_language, render
 from app.config import get_settings
 from app.db import get_db
@@ -20,6 +20,7 @@ from app.models import (
     MailingSuppression,
     PropertySnapshot,
     ReservationSnapshot,
+    TariffHoliday,
     User,
 )
 
@@ -317,7 +318,7 @@ def test_suggestions_list_weeks_with_free_apartments(client, data):
     response = client.get(f"/api/campaigns/{campaign['id']}/windows/suggestions")
     assert response.status_code == 200 and response.json()["target_year"] == 2026
 
-    result = suggest_windows(data, 2026, months={7, 8}, today=TODAY)
+    result = suggest_windows(data, 2026, month_from=7, month_to=8, today=TODAY)
     assert result["units"] == 2
     assert result["arrival_weekday"] == 4  # Most stays in the data arrive on a Friday.
     weeks = {item["start"]: item for item in result["weeks"]}
@@ -360,3 +361,141 @@ def test_test_send_goes_only_to_internal_addresses(client, data, monkeypatch):
     assert ana.token not in html_part and "/unsubscribe/prueba" in html_part
     assert "cid:" in html_part  # Letterhead and signature travel as inline images.
     assert campaign["test_to"] == "toni@albirconfort.es"
+
+
+WINTER_HOLIDAYS = {
+    date(2026, 12, 6): ["Día de la Constitución Española"],
+    date(2026, 12, 8): ["Inmaculada Concepción"],
+    date(2026, 12, 25): ["Natividad del Señor"],
+    date(2027, 1, 1): ["Año Nuevo"],
+    date(2027, 1, 6): ["Epifanía del Señor"],
+}
+
+
+def test_escapes_join_holidays_to_the_weekend():
+    first, end = season_bounds(2026, 12, 1)
+    assert (first, end) == (date(2026, 12, 1), date(2027, 2, 1))
+    assert season_bounds(2026, 7, 8) == (date(2026, 7, 1), date(2026, 9, 1))
+    assert season_bounds(2026, 11, 12) == (date(2026, 11, 1), date(2027, 1, 1))
+    items = escape_candidates(WINTER_HOLIDAYS, first, end)
+    holidays = [(item["start"], item["end"], item["label"]) for item in items
+                if item["kind"] == "holiday"]
+    assert holidays == [
+        # Sunday 6 and Tuesday 8: Monday 7 bridges them into one break.
+        (date(2026, 12, 4), date(2026, 12, 8),
+         "Día de la Constitución Española · Inmaculada Concepción"),
+        (date(2026, 12, 24), date(2026, 12, 27), "Natividad del Señor"),
+        (date(2026, 12, 31), date(2027, 1, 3), "Año Nuevo"),
+        # A lone Wednesday: three nights ending on the holiday, its eve included.
+        (date(2027, 1, 3), date(2027, 1, 6), "Epifanía del Señor"),
+    ]
+    weekends = [item for item in items if item["kind"] == "long_weekend"]
+    assert all(item["start"].weekday() == 3 and (item["end"] - item["start"]).days == 3
+               for item in weekends)
+    # No long weekend overlaps a holiday break (3 December runs into the Constitución).
+    assert date(2026, 12, 3) not in {item["start"] for item in weekends}
+    assert date(2026, 12, 10) in {item["start"] for item in weekends}
+    assert all(first <= item["start"] < end for item in items)
+
+
+def test_escape_suggestions_over_the_new_year(client, data):
+    for day, names in WINTER_HOLIDAYS.items():
+        data.add(TariffHoliday(holiday_date=day, name=names[0], scope="national"))
+    data.add(TariffHoliday(holiday_date=date(2027, 1, 22), name="Fiesta local",
+                           scope="municipal"))
+    data.commit()
+    result = suggest_windows(data, 2026, month_from=12, month_to=1, kind="escapes",
+                             today=date(2026, 12, 2))
+    starts = {item["start"]: item for item in result["weeks"]}
+    assert result["period"] == {"start": "2026-12-01", "end": "2027-02-01"}
+    # The Constitución break starts in two days: too late to offer.
+    assert "2026-12-04" not in starts
+    assert starts["2026-12-24"]["label"] == "Natividad del Señor"
+    assert starts["2026-12-24"]["nights"] == 3 and starts["2026-12-24"]["free_units"] == 2
+    assert starts["2027-01-03"]["end"] == "2027-01-06"
+    # Local holidays do not make breaks: travellers plan around their own.
+    assert starts["2027-01-21"]["kind"] == "long_weekend"
+    campaign = client.post("/api/campaigns", json={
+        "template": "escape", "filters": {**FILTERS, "month_from": 12, "month_to": 1},
+    }).json()
+    response = client.get(
+        f"/api/campaigns/{campaign['id']}/windows/suggestions", params={"kind": "escapes"}
+    )
+    assert response.status_code == 200 and response.json()["kind"] == "escapes"
+    assert client.get(
+        f"/api/campaigns/{campaign['id']}/windows/suggestions", params={"kind": "meses"}
+    ).status_code == 422
+
+
+def test_escape_template_and_window_labels(client):
+    campaign = client.post("/api/campaigns", json={
+        "template": "escape", "filters": {**FILTERS, "month_from": 12, "month_to": 1},
+    }).json()
+    assert campaign["template"] == "escape" and campaign["name"] == "Escapadas 2026-27"
+    assert campaign["content"]["es"]["offer"] == "Escapadas desde 3 noches"
+    assert campaign["defaults"]["en"] == campaign["content"]["en"]
+    assert {item["code"] for item in campaign["templates"]} == {"recovery", "escape"}
+    for fields in campaign["content"].values():
+        assert "3" in fields["offer"]
+    updated = client.patch(f"/api/campaigns/{campaign['id']}", json={
+        "template": "recovery",
+        "windows": [{"start": "2026-12-24", "end": "2026-12-27", "source": "suggested",
+                     "label": "Natividad del Señor"}],
+    }).json()
+    assert updated["template"] == "recovery"
+    assert updated["defaults"]["es"]["subject"].startswith("Albir te espera")
+    assert updated["windows"][0]["label"] == "Natividad del Señor"
+    assert client.post("/api/campaigns", json={
+        "template": "otra", "filters": FILTERS,
+    }).status_code == 422
+
+
+def test_brevo_export(client, data):
+    import csv
+    import io
+    import zipfile
+
+    from app.models import AuditEvent
+
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    url = f"/api/campaigns/{campaign['id']}/export/brevo"
+    assert client.get(url).status_code == 400  # No dates on offer yet.
+    client.patch(f"/api/campaigns/{campaign['id']}", json={
+        "windows": [{"start": "2026-07-04", "end": "2026-07-07"},
+                    {"start": "2026-08-01", "end": "2026-08-08"}],
+    })
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "brevo-recuperacion-2026.zip" in response.headers["content-disposition"]
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    names = set(archive.namelist())
+    assert {"contactos.csv", "LEEME.txt", "plantilla-es.html", "plantilla-en.html"} <= names
+    rows = list(csv.DictReader(
+        io.StringIO(archive.read("contactos.csv").decode()), delimiter=";"
+    ))
+    by_email = {row["EMAIL"]: row for row in rows}
+    assert "ana@example.test" in by_email and "x1@guest.booking.com" not in by_email
+    ana = by_email["ana@example.test"]
+    assert ana["NOMBRE"] == "Ana" and ana["IDIOMA"] == "es"
+    assert ana["ALOJAMIENTO"] == "Casa P2" and ana["ULTIMA_ESTANCIA"] == "agosto de 2025"
+    assert ana["FECHAS_1"] == "Del 4 al 7 de julio de 2026" and ana["NOCHES_1"] == "3 noches"
+    assert by_email["jan@example.test"]["IDIOMA"] == "nl"
+    assert by_email["ola@example.test"]["IDIOMA"] == "en"  # Swedish: English version.
+    assert by_email["jan@example.test"]["FECHAS_3"] == ""
+    page = archive.read("plantilla-es.html").decode()
+    assert "{{ contact.NOMBRE }}" in page and "{% if contact.NOMBRE %}" in page
+    assert "{{ contact.FECHAS_1 }}" in page and "{% if contact.FECHAS_2 %}" in page
+    assert 'href="{{ unsubscribe }}"' in page
+    assert "data:image" not in page
+    assert "/api/public/campaigns/assets/header.jpg" in page
+    readme = archive.read("LEEME.txt").decode()
+    assert f"Destinatarios: {len(rows)}" in readme and "Asunto: Albir te espera" in readme
+    event = data.scalar(select(AuditEvent).where(AuditEvent.action == "campaign.exported"))
+    assert event.detail["recipients"] == len(rows) and event.detail["languages"]["es"] >= 1
+
+
+def test_public_campaign_assets(client):
+    client.headers.pop("Authorization")
+    assert client.get("/api/public/campaigns/assets/header.jpg").status_code == 200
+    assert client.get("/api/public/campaigns/assets/otra.png").status_code == 404
