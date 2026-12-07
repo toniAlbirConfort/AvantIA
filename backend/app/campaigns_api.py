@@ -375,6 +375,8 @@ class PreviewIn(BaseModel):
     recipient_id: int | None = None
     # The proposed texts chosen in the editor: they also set the look of the email.
     template: Template | None = None
+    # Size of the apartment of the sample guest, to check the line of each size.
+    sample_bedrooms: int | None = Field(default=None, ge=1, le=3)
 
 
 @router.post("/api/campaigns/{campaign_id}/preview")
@@ -399,7 +401,8 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
     availability = window_availability(db, draft.windows)
     try:
         return render(
-            draft, language=payload.language, recipient=recipient, availability=availability
+            draft, language=payload.language, recipient=recipient, availability=availability,
+            sample_bedrooms=payload.sample_bedrooms,
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -433,6 +436,7 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
         email = render(
             draft, language=payload.language, recipient=recipient,
             availability=window_availability(db, draft.windows), test=True,
+            sample_bedrooms=payload.sample_bedrooms,
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
