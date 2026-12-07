@@ -78,10 +78,13 @@ FILTER_KEYS = (
     "target_year", "base_years", "min_stays", "channel", "contact", "q", "month_from",
     "month_to",
 )
-CONTENT_FIELDS = ("subject", "preheader", "headline", "body", "offer", "cta_label")
+# The badge is optional: a short line in a yellow label above the headline.
+CONTENT_FIELDS = (
+    "subject", "preheader", "badge", "headline", "body", "offer", "cta_label",
+)
 CONTENT_LIMITS = {
     "subject": 150, "preheader": 200, "headline": 120, "body": 5000, "offer": 200,
-    "cta_label": 60,
+    "cta_label": 60, "badge": 60,
 }
 
 MONTHS = {
@@ -289,108 +292,99 @@ DEFAULT_CONTENT = {
         "cta_label": "Se ledighet",
     },
 }
-# Short-break offer: sold as a new way to come, never as a cut minimum or a price.
+# Short-break offer: sold as a new way to come, never as a cut minimum or a price. The
+# family line names the 3-bedroom apartments, the ones with room to spare this winter.
 ESCAPE_CONTENT = {
     "es": {
-        "subject": "Este invierno, Albir también en escapada",
+        "subject": "Este invierno, Albir también en escapada ☀️",
         "preheader": "Ahora puedes reservar desde 3 noches: un puente, un fin de semana largo "
                      "o unos días de sol.",
+        "badge": "☀️ Albir se disfruta al 100 %",
         "headline": "Un poco de Albir, cuando te apetezca",
         "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia}. Como ya nos "
                 "conoces, queremos que seas de los primeros en saberlo: este invierno puedes "
                 "volver a Albir en formato escapada, desde 3 noches.\n\n"
-                "Un puente, un fin de semana largo o unos días de sol y paseos junto al mar "
-                "en pleno invierno, sin tener que reservar una semana entera.\n\n"
-                "Te dejamos abajo las fechas que mejor te pueden venir. Si te interesa alguna, "
-                "o prefieres otras, responde a este correo y te atenderemos personalmente.",
+                "🏡 ¿Y si esta vez vienes con tu familia? En nuestros apartamentos de "
+                "3 dormitorios hay sitio para todos.",
         "offer": "Escapadas desde 3 noches",
         "cta_label": "Reservar mi escapada",
     },
     "en": {
-        "subject": "This winter, Albir comes as a short break too",
+        "subject": "This winter, Albir comes as a short break too ☀️",
         "preheader": "You can now book from 3 nights: a long weekend or a few days of winter "
                      "sun.",
+        "badge": "☀️ Albir, always 100% enjoyable",
         "headline": "A little Albir, whenever you fancy it",
         "body": "We loved having you at {alojamiento} in {ultima_estancia}. As you already "
                 "know us, we wanted you to be among the first to hear: this winter you can "
                 "come back to Albir for a short break, from 3 nights.\n\n"
-                "A long weekend or a few days of sunshine and seaside walks in the middle of "
-                "winter, without having to book a whole week.\n\n"
-                "You will find the dates that may suit you best below. If any of them "
-                "interests you, or you would prefer other dates, simply reply to this email "
-                "and we will look after you personally.",
+                "🏡 Why not bring the whole family this time? Our 3-bedroom apartments have "
+                "room for everyone.",
         "offer": "Short breaks from 3 nights",
         "cta_label": "Book my short break",
     },
     "fr": {
-        "subject": "Cet hiver, Albir aussi en court séjour",
+        "subject": "Cet hiver, Albir aussi en court séjour ☀️",
         "preheader": "Vous pouvez désormais réserver à partir de 3 nuits : un long week-end "
                      "ou quelques jours de soleil.",
+        "badge": "☀️ Albir, un plaisir à 100 %",
         "headline": "Un peu d’Albir, quand vous en avez envie",
         "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia}. "
                 "Comme vous nous connaissez déjà, nous tenions à ce que vous soyez parmi les "
                 "premiers informés : cet hiver, vous pouvez revenir à Albir pour un court "
                 "séjour, à partir de 3 nuits.\n\n"
-                "Un long week-end ou quelques jours de soleil et de promenades au bord de la "
-                "mer en plein hiver, sans devoir réserver une semaine entière.\n\n"
-                "Vous trouverez ci-dessous les dates qui pourraient vous convenir le mieux. "
-                "Si l’une d’elles vous intéresse, ou si vous préférez d’autres dates, "
-                "répondez simplement à cet e-mail : nous nous occuperons de vous "
-                "personnellement.",
+                "🏡 Et si, cette fois, vous veniez en famille ? Nos appartements de "
+                "3 chambres ont de la place pour tout le monde.",
         "offer": "Courts séjours à partir de 3 nuits",
         "cta_label": "Réserver mon court séjour",
     },
     "de": {
-        "subject": "Diesen Winter: Albir auch als Kurzurlaub",
+        "subject": "Diesen Winter: Albir auch als Kurzurlaub ☀️",
         "preheader": "Ab sofort buchbar ab 3 Nächten: ein langes Wochenende oder ein paar "
                      "Tage Wintersonne.",
+        "badge": "☀️ Albir – immer 100 % Genuss",
         "headline": "Ein bisschen Albir, wann immer Sie möchten",
         "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
                 "zu haben. Weil Sie uns schon kennen, sollen Sie es als Erste erfahren: "
                 "Diesen Winter können Sie Albir auch als Kurzurlaub genießen, ab 3 "
                 "Nächten.\n\n"
-                "Ein langes Wochenende oder ein paar Tage Sonne und Spaziergänge am Meer "
-                "mitten im Winter, ohne gleich eine ganze Woche buchen zu müssen.\n\n"
-                "Unten finden Sie die Termine, die am besten zu Ihnen passen könnten. Wenn "
-                "Sie einer davon interessiert oder Sie lieber andere Termine möchten, "
-                "antworten Sie einfach auf diese E-Mail. Wir kümmern uns persönlich um Sie.",
+                "🏡 Wie wäre es diesmal mit der ganzen Familie? In unseren Apartments mit "
+                "3 Schlafzimmern ist Platz für alle.",
         "offer": "Kurzurlaub ab 3 Nächten",
         "cta_label": "Kurzurlaub buchen",
     },
     "nl": {
-        "subject": "Deze winter kan Albir ook als korte break",
+        "subject": "Deze winter kan Albir ook als korte break ☀️",
         "preheader": "U kunt nu boeken vanaf 3 nachten: een lang weekend of een paar dagen "
                      "winterzon.",
+        "badge": "☀️ Albir, altijd 100 % genieten",
         "headline": "Een beetje Albir, wanneer het u uitkomt",
         "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. Omdat "
                 "u ons al kent, willen we dat u het als een van de eersten hoort: deze winter "
                 "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.\n\n"
-                "Een lang weekend of een paar dagen zon en wandelen langs zee midden in de "
-                "winter, zonder meteen een hele week te hoeven boeken.\n\n"
-                "Hieronder vindt u de data die u het best kunnen uitkomen. Spreekt een ervan "
-                "u aan, of heeft u liever andere data? Beantwoord dan gewoon deze e-mail; we "
-                "helpen u graag persoonlijk.",
+                "🏡 Komt u deze keer met het hele gezin? In onze appartementen met "
+                "3 slaapkamers is plek voor iedereen.",
         "offer": "Korte breaks vanaf 3 nachten",
         "cta_label": "Mijn korte break boeken",
     },
     "nb": {
-        "subject": "Denne vinteren kan du også ta en kortferie i Albir",
+        "subject": "Denne vinteren kan du også ta en kortferie i Albir ☀️",
         "preheader": "Nå kan du bestille fra 3 netter: en langhelg eller noen dager med "
                      "vintersol.",
+        "badge": "☀️ Albir, alltid 100 % nytelse",
         "headline": "Litt Albir, når det passer deg",
         "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}. Siden "
                 "du allerede kjenner oss, vil vi at du skal være blant de første som får "
                 "vite det: denne vinteren kan du komme tilbake til Albir på kortferie, fra "
                 "3 netter.\n\n"
-                "En langhelg eller noen dager med sol og turer langs sjøen midt på vinteren, "
-                "uten å måtte bestille en hel uke.\n\n"
-                "Nedenfor finner du datoene som kan passe deg best. Er noen av dem "
-                "interessante, eller vil du heller ha andre datoer? Svar på denne e-posten, "
-                "så hjelper vi deg personlig.",
+                "🏡 Hva med å ta med hele familien denne gangen? I leilighetene våre med "
+                "3 soverom er det plass til alle.",
         "offer": "Kortferie fra 3 netter",
         "cta_label": "Bestill kortferien min",
     },
 }
+for _fields in DEFAULT_CONTENT.values():
+    _fields.setdefault("badge", "")
 TEMPLATES = {
     "recovery": {"label": "Recuperación", "content": DEFAULT_CONTENT},
     "escape": {"label": "Escapada", "content": ESCAPE_CONTENT},
@@ -815,6 +809,7 @@ FONT = "font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;"
 INK = "#1C1E1F"
 MUTED = "#5B6066"
 ACCENT = "#275A84"  # Deep blue of the letterhead; white text on it passes AA.
+SUN = "#FFD23F"  # Sunny yellow of the badge: always a background, under dark text.
 
 
 PUBLIC_ASSETS = {"header.jpg": HEADER, "signature.png": SIGNATURE}
@@ -914,6 +909,23 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
             f'border-radius:6px;{FONT}font-size:16px;font-weight:bold;color:#FFFFFF;'
             f'text-decoration:none">{html.escape(parts["cta_label"])}</a></td></tr>'
         )
+    badge = underline = ""
+    headline_top = "24px"
+    if parts.get("badge"):
+        # A yellow label and a short yellow rule under the headline. Tables, not divs, so
+        # Outlook keeps the size of the rule.
+        badge = (
+            '<tr><td style="padding:24px 32px 0"><span style="display:inline-block;'
+            f'padding:6px 14px;background:{SUN};border-radius:999px;{FONT}font-size:14px;'
+            f'font-weight:bold;line-height:1.4;color:{INK}">{html.escape(parts["badge"])}'
+            "</span></td></tr>"
+        )
+        headline_top = "14px"
+        underline = (
+            '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:12px">'
+            f'<tr><td width="64" height="5" style="width:64px;height:5px;background:{SUN};'
+            'border-radius:3px;font-size:0;line-height:0">&nbsp;</td></tr></table>'
+        )
     signature = html.escape(chrome["signature"].format(company=company_name()))
     signature_image = ""
     signature_banner = (
@@ -946,9 +958,10 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         'style="width:100%;max-width:600px;background:#FFFFFF;border-radius:10px;'
         'overflow:hidden">'
         f"{header}"
-        f'<tr><td style="padding:24px 32px 4px"><h1 style="margin:0;{FONT}font-size:26px;'
-        f'line-height:1.25;font-weight:bold;color:{INK}">{html.escape(parts["headline"])}'
-        "</h1></td></tr>"
+        f"{badge}"
+        f'<tr><td style="padding:{headline_top} 32px 4px"><h1 style="margin:0;{FONT}'
+        f'font-size:26px;line-height:1.25;font-weight:bold;color:{INK}">'
+        f'{html.escape(parts["headline"])}</h1>{underline}</td></tr>'
         f'<tr><td style="padding:18px 32px 0">'
         f'<p style="{paragraph}">{parts.get("greeting_html") or html.escape(parts["greeting"])}'
         "</p>"
@@ -970,7 +983,8 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
 
 def _text(language: str, parts: dict, unsubscribe: str) -> str:
     chrome = CHROME[language]
-    lines = [parts["greeting"], "", parts["body"], ""]
+    lines = [parts["badge"], ""] if parts.get("badge") else []
+    lines += [parts["greeting"], "", parts["body"], ""]
     if parts["offer"]:
         lines += [f"{chrome['offer_title']}: {parts['offer']}"]
     if parts["code"]:

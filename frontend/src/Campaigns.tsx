@@ -18,6 +18,7 @@ const CONTACT_LABELS = { any: '', email: 'con email', phone: 'con teléfono', op
 const FIELDS: { key: keyof CampaignContentFields; label: string; hint?: string; multiline?: boolean }[] = [
   { key: 'subject', label: 'Asunto' },
   { key: 'preheader', label: 'Texto de vista previa', hint: 'Lo que el cliente ve junto al asunto en la bandeja de entrada.' },
+  { key: 'badge', label: 'Etiqueta (opcional)', hint: 'Una frase corta en una etiqueta amarilla encima del titular. Vacía, no aparece.' },
   { key: 'headline', label: 'Titular' },
   { key: 'body', label: 'Mensaje', hint: 'El saludo con el nombre se añade solo. Separa los párrafos con una línea en blanco.', multiline: true },
   { key: 'offer', label: 'Oferta destacada (opcional)', hint: 'Déjala vacía en una campaña solo de disponibilidad. Si la rellenas, aparece en un recuadro con el código y la fecha límite.' },
@@ -226,7 +227,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     const target = focused.current
     const fields = content[language] || proposed(language)
     if (!target) { updateField('body', `${fields.body}${fields.body.endsWith(' ') || !fields.body ? '' : ' '}${token}`); return }
-    const value = fields[target.field]
+    const value = fields[target.field] ?? ''
     const start = target.element.selectionStart ?? value.length
     const end = target.element.selectionEnd ?? value.length
     updateField(target.field, value.slice(0, start) + token + value.slice(end))
@@ -420,8 +421,8 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
               </div>
               {FIELDS.map(field => <label key={field.key} className="grid gap-1 text-xs font-medium">{field.label}
                 {field.multiline
-                  ? <Textarea rows={11} value={fields[field.key]} onFocus={event => { focused.current = { field: field.key, element: event.currentTarget } }} onChange={event => updateField(field.key, event.target.value)} />
-                  : <Input value={fields[field.key]} onFocus={event => { focused.current = { field: field.key, element: event.currentTarget } }} onChange={event => updateField(field.key, event.target.value)} />}
+                  ? <Textarea rows={11} value={fields[field.key] ?? ''} onFocus={event => { focused.current = { field: field.key, element: event.currentTarget } }} onChange={event => updateField(field.key, event.target.value)} />
+                  : <Input value={fields[field.key] ?? ''} onFocus={event => { focused.current = { field: field.key, element: event.currentTarget } }} onChange={event => updateField(field.key, event.target.value)} />}
                 {field.hint && <span className="font-normal text-muted-foreground">{field.hint}</span>}
               </label>)}
               <div className="flex flex-wrap gap-2">

@@ -499,3 +499,22 @@ def test_public_campaign_assets(client):
     client.headers.pop("Authorization")
     assert client.get("/api/public/campaigns/assets/header.jpg").status_code == 200
     assert client.get("/api/public/campaigns/assets/otra.png").status_code == 404
+
+
+def test_escape_badge_and_family_line(client):
+    campaign = client.post("/api/campaigns", json={
+        "template": "escape", "filters": {**FILTERS, "month_from": 12, "month_to": 1},
+    }).json()
+    for fields in campaign["content"].values():
+        assert fields["badge"].startswith("☀️") and "100" in fields["badge"]
+        assert "3" in fields["body"].split("🏡", 1)[1]
+    url = f"/api/campaigns/{campaign['id']}/preview"
+    page = client.get(url, params={"language": "es"}).json()
+    assert "Albir se disfruta al 100 %" in page["html"] and "#FFD23F" in page["html"]
+    assert "apartamentos de 3 dormitorios" in page["html"]
+    assert page["text"].startswith("☀️ Albir se disfruta al 100 %")
+    plain = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    assert all(fields["badge"] == "" for fields in plain["content"].values())
+    assert "#FFD23F" not in client.get(
+        f"/api/campaigns/{plain['id']}/preview", params={"language": "es"}
+    ).json()["html"]

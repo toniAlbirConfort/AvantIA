@@ -255,7 +255,7 @@ export type BookedForOthersResponse = {
   never_stay: BookedForOthersCustomer[]; also_stay: BookedForOthersCustomer[]; companies: BookedForOthersCustomer[]
 }
 export type CampaignLanguage ='es' | 'en' | 'fr' | 'de' | 'nl' | 'nb'
-export type CampaignContentFields = { subject: string; preheader: string; headline: string; body: string; offer: string; cta_label: string }
+export type CampaignContentFields = { subject: string; preheader: string; badge?: string; headline: string; body: string; offer: string; cta_label: string }
 export type CampaignContent = Partial<Record<CampaignLanguage, CampaignContentFields>>
 export type CampaignOffer = { code: string; valid_until: string; cta_url: string }
 export type CampaignWindow = { id?: string; start: string; end: string; source: 'manual' | 'suggested'; label?: string; free_units?: number; units?: number }
