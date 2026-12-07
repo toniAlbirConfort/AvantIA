@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, CalendarPlus, Download, ExternalLink, Eye, Mail, Monitor, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { api, apiDownload } from './api'
-import type { CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
+import type { CampaignBrevoStats, CampaignOutcome, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -84,6 +84,33 @@ export function filtersText(filters: CampaignDetail['filters']) {
   if (filters.contact !== 'any') parts.push(CONTACT_LABELS[filters.contact])
   if (filters.q) parts.push(`nombre con «${filters.q}»`)
   return parts.join(' · ')
+}
+
+const OUTCOME_LABELS: Record<CampaignOutcome, string> = {
+  delivered: 'Entregado', opened: 'Abierto', click: 'Hizo clic', soft_bounce: 'Rebote temporal',
+  hard_bounce: 'Rebote', unsubscribed: 'Se dio de baja', spam: 'Marcó como spam',
+}
+const OUTCOME_TONES: Record<CampaignOutcome, string> = {
+  delivered: 'bg-muted text-muted-foreground', opened: 'bg-muted text-foreground', click: 'bg-success-bg text-success-ink',
+  soft_bounce: 'bg-muted text-muted-foreground', hard_bounce: 'bg-destructive/15 text-destructive',
+  unsubscribed: 'bg-muted text-muted-foreground', spam: 'bg-destructive/15 text-destructive',
+}
+
+// What Brevo reported back through the webhook, once the campaign is sent from there.
+function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
+  const { counts } = stats
+  if (!stats.last_event_at) {
+    return <p className="text-sm text-muted-foreground">Aún no hay resultados. Al crear el envío en Brevo, pon la etiqueta <code className="select-all rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{stats.tag}</code>: con ella llegan aquí las entregas, aperturas, clics, bajas y rebotes.</p>
+  }
+  return <div className="grid gap-3">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <Metric label="Entregados" value={counts.delivered} detail="Llegaron al buzón" />
+      <Metric label="Clics" value={counts.click} detail="Personas que abrieron un enlace" tone="text-success-ink" />
+      <Metric label="Aperturas" value={counts.opened} detail="Orientativo: algunos correos las cuentan solos" />
+      <Metric label="Bajas y spam" value={counts.unsubscribed + counts.spam} detail={`${integer.format(counts.spam)} marcaron spam · no recibirán más`} tone={counts.spam ? 'text-destructive' : ''} />
+    </div>
+    <p className="text-xs text-muted-foreground">{integer.format(counts.hard_bounce)} rebotes definitivos (ya no se les escribirá) y {integer.format(counts.soft_bounce)} temporales. Último evento: {formatDate(stats.last_event_at, true)}. Etiqueta en Brevo: <code className="select-all font-mono">{stats.tag}</code>.</p>
+  </div>
 }
 
 function Metric({ label, value, detail, tone }: { label: string; value: number; detail: string; tone?: string }) {
@@ -362,6 +389,11 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     {error && <Alert variant="destructive">{error}</Alert>}
     {notice && <Alert variant="success" role="status">{notice}</Alert>}
 
+    <section aria-labelledby="results-title" className="grid gap-3">
+      <h2 id="results-title" className="text-lg font-semibold">Resultados en Brevo</h2>
+      <BrevoResults stats={campaign.brevo} />
+    </section>
+
     <section aria-labelledby="audience-title" className="grid gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -574,7 +606,7 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
       <div className="overflow-x-auto">
         <Table className="min-w-[60rem]">
           <TableHeader><TableRow>
-            <TableHead>Huésped</TableHead><TableHead>Idioma</TableHead><TableHead>Historial</TableHead><TableHead>Última estancia</TableHead>{status === 'excluded' && <TableHead>Motivo</TableHead>}<TableHead className="text-right">Acciones</TableHead>
+            <TableHead>Huésped</TableHead><TableHead>Idioma</TableHead><TableHead>Historial</TableHead><TableHead>Última estancia</TableHead>{status === 'excluded' ? <TableHead>Motivo</TableHead> : <TableHead>En Brevo</TableHead>}<TableHead className="text-right">Acciones</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {items.map(item => <TableRow key={item.id}>
@@ -582,7 +614,7 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
               <TableCell className="text-sm">{item.language_raw || '—'}{!item.language_known && <small className="block text-xs text-muted-foreground">recibe inglés</small>}</TableCell>
               <TableCell className="whitespace-nowrap text-sm tabular-nums">{item.stays} {item.stays === 1 ? 'estancia' : 'estancias'}<small className="block text-xs text-muted-foreground">{item.years.join(', ')}{item.months?.length ? ` · suele venir en ${monthList(item.months)}` : ''}</small></TableCell>
               <TableCell className="max-w-64 text-sm">{formatDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.last_property_name || item.property_name || undefined}>{item.last_property_name || item.property_name || '—'}</small></TableCell>
-              {status === 'excluded' && <TableCell className="text-sm">{item.exclusion_label}</TableCell>}
+              {status === 'excluded' ? <TableCell className="text-sm">{item.exclusion_label}</TableCell> : <TableCell className="text-sm">{item.outcome ? <Badge className={OUTCOME_TONES[item.outcome]}>{OUTCOME_LABELS[item.outcome]}</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>}
               <TableCell className="text-right"><div className="flex justify-end gap-1">
                 {(item.status === 'included' || item.exclusion_reason === 'manual') && <Button type="button" variant="ghost" size="sm" onClick={() => onShow(item)}><Eye size={15} aria-hidden="true" /> Ver email</Button>}
                 {item.status === 'included' && <Button type="button" variant="ghost" size="sm" disabled={busy === item.id} onClick={() => void toggle(item)}><UserMinus size={15} aria-hidden="true" /> Excluir</Button>}

@@ -288,11 +288,15 @@ export type CampaignDetail = {
   id: number; name: string; status: string; template: CampaignTemplate; filters: CampaignFilters; content: CampaignContent
   offer: CampaignOffer; windows: CampaignWindow[]; created_by: string | null; created_at: string; updated_at: string
   audience_built_at: string | null; audience: CampaignAudience; sender: string; test_to: string
+  brevo: CampaignBrevoStats
   languages: { code: CampaignLanguage; label: string }[]; fallback_language: CampaignLanguage
   variables: { name: string; label: string }[]; defaults: Record<CampaignLanguage, CampaignContentFields>
   templates: { code: CampaignTemplate; label: string; content: Record<CampaignLanguage, CampaignContentFields> }[]
 }
+export type CampaignOutcome = 'spam' | 'unsubscribed' | 'hard_bounce' | 'click' | 'opened' | 'delivered' | 'soft_bounce'
+export type CampaignBrevoStats = { counts: Record<CampaignOutcome, number>; last_event_at: string | null; tag: string }
 export type CampaignRecipient = {
+  outcome: CampaignOutcome | null
   id: number; display_name: string; first_name: string | null; email: string | null
   language: string; language_raw: string | null; status: 'included' | 'excluded'
   exclusion_reason: string | null; exclusion_label: string | null; avantio_id: string | null

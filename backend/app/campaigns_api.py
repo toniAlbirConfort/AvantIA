@@ -6,17 +6,20 @@ previewed. The only public endpoint is the unsubscribe link printed in each emai
 
 from __future__ import annotations
 
+import hmac
+import json
 import re
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
+from app.brevo_events import campaign_stats, ingest, recipient_outcomes
 from app.campaign_export import export_brevo
 from app.campaign_windows import (
     WindowError,
@@ -123,6 +126,7 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "updated_at": campaign.updated_at,
         "audience_built_at": campaign.audience_built_at,
         "audience": audience_summary(db, campaign),
+        "brevo": campaign_stats(db, campaign.id),
         "sender": sender(),
         "test_to": get_settings().campaign_test_to,
         "languages": [{"code": code, "label": LANGUAGE_NAMES[code]} for code in LANGUAGES],
@@ -268,8 +272,9 @@ def window_suggestions(
     )
 
 
-def _recipient_view(row: MailingRecipient) -> dict:
+def _recipient_view(row: MailingRecipient, outcome: str | None = None) -> dict:
     return {
+        "outcome": outcome,
         "id": row.id, "display_name": row.display_name, "first_name": row.first_name,
         "email": row.email, "language": row.language, "language_raw": row.language_raw,
         "status": row.status, "exclusion_reason": row.exclusion_reason,
@@ -306,7 +311,9 @@ def campaign_recipients(
         ))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(MailingRecipient.id).offset(offset).limit(limit)).all()
-    return {"items": [_recipient_view(row) for row in rows], "total": total,
+    outcomes = recipient_outcomes(db, [row.id for row in rows])
+    return {"items": [_recipient_view(row, outcomes.get(row.id)) for row in rows],
+            "total": total,
             "offset": offset, "limit": limit}
 
 
@@ -507,3 +514,33 @@ def unsubscribe_confirm(token: str, db: Db) -> HTMLResponse:
     ))
     db.commit()
     return HTMLResponse(unsubscribe_page(recipient.language, state="done"))
+
+
+def _brevo_token(request: Request) -> str:
+    """The token of the request: Authorization: Bearer, or the custom X-Webhook-Token."""
+    header = request.headers.get("Authorization", "")
+    if header[:7].lower() == "bearer ":
+        return header[7:].strip()
+    return request.headers.get("X-Webhook-Token", "").strip()
+
+
+@router.post("/webhooks/brevo")
+async def brevo_webhook(request: Request, db: Db) -> dict:
+    """Campaign events from Brevo (see app.brevo_events). Public through the VPS proxy."""
+    expected = get_settings().brevo_webhook_token
+    if not expected:
+        raise HTTPException(503, "Webhook de Brevo no configurado")
+    if not hmac.compare_digest(_brevo_token(request).encode(), expected.encode()):
+        raise HTTPException(401, "Token no válido")
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 2 * 1024 * 1024:
+            raise HTTPException(413, "Evento de Brevo demasiado grande")
+    try:
+        payload = json.loads(bytes(raw))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(400, "Evento de Brevo no válido") from exc
+    result = ingest(db, payload)
+    db.commit()
+    return {"status": "ok", **result}

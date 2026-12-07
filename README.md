@@ -223,13 +223,15 @@ Un rango de meses que cruza el cambio de año (por ejemplo, diciembre–enero) c
   - `plantilla-<idioma>.html`: cada idioma de la audiencia con etiquetas de Brevo (`{{ contact.NOMBRE }}`, `{% if contact.FECHAS_2 %}`…);
   - `LEEME.txt`: asuntos, textos de vista previa y los pasos en Brevo, que son una campaña por idioma filtrada por el atributo `IDIOMA`.
 
-  Las imágenes se enlazan desde `GET /api/public/campaigns/assets/{header.jpg|signature.png}` en `PUBLIC_BASE_URL`, porque el correo masivo no admite imágenes incrustadas. Las bajas las gestiona Brevo con su enlace `{{ unsubscribe }}`, y las direcciones dadas de baja en AvantIA no se exportan. Cada exportación queda en la auditoría (`campaign.exported`). Exportar no envía nada: el envío se programa en Brevo.
+  Las imágenes se enlazan desde `GET /api/public/campaigns/assets/{header.jpg|signature.png}` en `CAMPAIGN_PUBLIC_URL` (o `PUBLIC_BASE_URL` si está vacía), porque el correo masivo no admite imágenes incrustadas. Las bajas las gestiona Brevo con su enlace `{{ unsubscribe }}`, y las direcciones dadas de baja en AvantIA no se exportan. Cada exportación queda en la auditoría (`campaign.exported`). Exportar no envía nada: el envío se programa en Brevo.
 
-Sin aviso: AvantIA no envía la campaña, así que no hay eventos de envío que notificar. La exportación queda en la auditoría.
+- **Resultados de Brevo.** Brevo avisa de cada entrega, apertura, clic, rebote, baja y queja de spam a `POST /webhooks/brevo` (`app/brevo_events.py`), con el token de `BREVO_WEBHOOK_TOKEN` en `Authorization: Bearer` (o en la cabecera `X-Webhook-Token`). Sin token configurado responde 503. Los webhooks de marketing son de toda la cuenta de Brevo, que comparte Dania, así que solo se procesan los eventos de campañas con la etiqueta `avantia-<id>`; el resto se aceptan y se descartan. Cada evento se guarda una sola vez (`mailing_events`), aunque Brevo lo repita. Una baja, una queja de spam o un rebote definitivo añaden la dirección a `mailing_suppressions`, y no recibirá más campañas. La campaña muestra entregados, clics, aperturas (orientativas: algunos clientes de correo las abren solos), bajas y rebotes, y cada destinatario su resultado más relevante. Brevo llega a AvantIA por `holidays.albirconfort.com`: el VPS solo publica esta ruta, las imágenes y la baja, y las reenvía por un túnel SSH propio hasta el servidor.
 
-La migración `0025` crea `mailing_campaigns`, `mailing_recipients` y `mailing_suppressions`; la `0032` añade las fechas libres y la `0033` el juego de textos (`template`). Las acciones quedan en la auditoría (`campaign.*`).
+Una queja de spam abre el aviso «Queja de spam en una campaña». La exportación queda en la auditoría.
 
-API: `GET|POST /api/campaigns`, `GET|PATCH|DELETE /api/campaigns/{id}`, `POST /api/campaigns/{id}/audience`, `GET /api/campaigns/{id}/recipients`, `PATCH /api/campaigns/{id}/recipients/{recipient_id}`, `GET|POST /api/campaigns/{id}/preview`, `GET /api/campaigns/{id}/windows/suggestions?kind=weeks|escapes` y `GET /api/campaigns/{id}/export/brevo`.
+La migración `0025` crea `mailing_campaigns`, `mailing_recipients` y `mailing_suppressions`; la `0032` añade las fechas libres, la `0033` el juego de textos (`template`) y la `0034` los eventos de Brevo (`mailing_events`). Las acciones quedan en la auditoría (`campaign.*`).
+
+API: `GET|POST /api/campaigns`, `GET|PATCH|DELETE /api/campaigns/{id}`, `POST /api/campaigns/{id}/audience`, `GET /api/campaigns/{id}/recipients`, `PATCH /api/campaigns/{id}/recipients/{recipient_id}`, `GET|POST /api/campaigns/{id}/preview`, `GET /api/campaigns/{id}/windows/suggestions?kind=weeks|escapes` y `GET /api/campaigns/{id}/export/brevo`. Público, con token: `POST /webhooks/brevo`.
 
 ## Avisos
 
@@ -257,6 +259,7 @@ El worker reevalúa las condiciones cada 30 segundos. Los avisos se resuelven so
 | Conversaciones con la clasificación por revisar (últimos 7 días, un solo aviso con el recuento; cita las más recientes y «Abrir» filtra la bandeja por «Revisión pendiente» y esa fecha) | Informativo | Todos | No queda ninguna por revisar |
 | Estudio de tarifas completado o parcial / fallido (últimas 24 h) | Informativo / Crítico | Admin | Se descarta a mano |
 | Última importación válida de alojamientos o clientes con advertencias (uno por conjunto; las reparaciones automáticas no cuentan) | Informativo | Admin | Una importación posterior llega sin advertencias |
+| Queja de spam en una campaña de Brevo (una por campaña, suma ocurrencias; «Abrir» lleva a la campaña) | Requiere acción | Todos | Se descarta a mano |
 | Posible doble reserva vigente o futura (una por solapamiento; «Abrir» lleva a su tarjeta en Incidencias) | Requiere acción | Todos | Se corrige en Avantio o se marca como revisada |
 | Reservas vigentes o futuras con importes descuadrados (un aviso con el recuento) | Informativo | Admin | Se corrigen en Avantio o se marcan como revisadas |
 | Reservas futuras en apartamentos inactivos o sin catálogo (un aviso por tipo) | Informativo / Requiere acción | Admin | Se corrigen en Avantio o se marcan como revisadas |

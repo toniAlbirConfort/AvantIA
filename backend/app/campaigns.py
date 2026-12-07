@@ -62,7 +62,7 @@ EXCLUSION_REASONS = {
     "ambiguous": "Varias fichas con ese nombre",
     "no_email": "Sin email",
     "ota_email": "Email de portal (Booking, Airbnb…)",
-    "suppressed": "Se dio de baja",
+    "suppressed": "Baja, spam o rebote",
     "duplicate_email": "Email repetido en la campaña",
     "manual": "Excluido por el operador",
 }
@@ -639,7 +639,10 @@ def site_url() -> str:
 
 def public_base() -> str:
     settings = get_settings()
-    return (settings.public_base_url.strip() or settings.cors_origin.strip()).rstrip("/")
+    return (
+        settings.campaign_public_url.strip() or settings.public_base_url.strip()
+        or settings.cors_origin.strip()
+    ).rstrip("/")
 
 
 def unsubscribe_url(token: str) -> str:

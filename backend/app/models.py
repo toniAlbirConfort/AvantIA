@@ -716,6 +716,28 @@ class MailingRecipient(Base):
     token: Mapped[str] = mapped_column(String(64), unique=True)
 
 
+class MailingEvent(Base):
+    """What Brevo reported about a campaign email: delivered, opened, clicked, bounced..."""
+
+    __tablename__ = "mailing_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Hash of the event's own fields: Brevo may deliver the same event more than once.
+    dedupe_key: Mapped[str] = mapped_column(String(64), unique=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("mailing_campaigns.id", ondelete="CASCADE"), index=True
+    )
+    recipient_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mailing_recipients.id", ondelete="SET NULL"), index=True
+    )
+    brevo_campaign_id: Mapped[int | None] = mapped_column(Integer)
+    email: Mapped[str] = mapped_column(String(200))
+    event: Mapped[str] = mapped_column(String(30))
+    url: Mapped[str | None] = mapped_column(String(500))
+    reason: Mapped[str | None] = mapped_column(String(300))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class MailingSuppression(Base):
     """An address that must never receive campaigns again (unsubscribe, bounce, manual)."""
 
