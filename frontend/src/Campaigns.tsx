@@ -24,6 +24,11 @@ const FIELDS: { key: keyof CampaignContentFields; label: string; hint?: string; 
   { key: 'offer', label: 'Oferta destacada (opcional)', hint: 'Déjala vacía en una campaña solo de disponibilidad. Si la rellenas, aparece en un recuadro con el código y la fecha límite.' },
   { key: 'cta_label', label: 'Texto del botón' },
 ]
+const TEMPLATE_HINTS: Record<CampaignTemplate, string> = {
+  recovery: 'Invita a volver a quien no ha reservado este año.',
+  escape: 'Presenta las estancias desde 3 noches como una forma nueva de venir: puentes, fines de semana largos o unos días de sol.',
+  escape_postcard: 'La misma escapada con aire de postal: fondo arena, botón terracota y un texto centrado en el sol de invierno.',
+}
 const RECIPIENTS_PAGE = 50
 const MAX_WINDOWS = 12
 const WEEKDAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
@@ -204,13 +209,13 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   useEffect(() => {
     if (!campaign) return
     const timer = window.setTimeout(() => {
-      const body = target.kind === 'recipient' ? { content, offer, windows, recipient_id: target.id } : { content, offer, windows, language: target.language }
+      const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id } : { template, content, offer, windows, language: target.language }
       api<CampaignPreview>(`/api/campaigns/${id}/preview`, { method: 'POST', body: JSON.stringify(body) })
         .then(result => { setPreview(result); setPreviewError('') })
         .catch(err => setPreviewError((err as Error).message))
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [campaign, id, content, offer, windows, target])
+  }, [campaign, id, template, content, offer, windows, target])
 
   // The proposed text of a language, from the texts chosen now (saved or not).
   function proposed(code: CampaignLanguage) {
@@ -264,7 +269,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     if (!next || code === template) return
     if (!window.confirm(`Se sustituirán los textos de todos los idiomas por los de «${next.label}». ¿Continuar?`)) return
     setContent(current => Object.fromEntries(Object.keys(current).map(key => [key, { ...next.content[key as CampaignLanguage] }])))
-    const prefix = { recovery: 'Recuperación ', escape: 'Escapadas ' }
+    const prefix = { recovery: 'Recuperación ', escape: 'Escapadas ', escape_postcard: 'Escapadas ' }
     if (name.startsWith(prefix[template])) setName(prefix[code] + name.slice(prefix[template].length))
     setTemplate(code); setDirty(true); setNotice('')
   }
@@ -307,7 +312,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
 
   async function sendTest() {
     setTesting(true); setTestResult(null)
-    const body = target.kind === 'recipient' ? { content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { content, offer, windows, language: target.language, to: testTo.trim() }
+    const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, to: testTo.trim() }
     try {
       const result = await api<{ to: string; subject: string }>(`/api/campaigns/${id}/test-send`, { method: 'POST', body: JSON.stringify(body) })
       setTestResult({ ok: true, message: `Prueba enviada a ${result.to}: «${result.subject}».` })
@@ -381,7 +386,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
     </section>
 
-    <Windows campaignId={id} windows={windows} initialKind={template === 'escape' ? 'escapes' : 'weeks'} onChange={changeWindows} />
+    <Windows campaignId={id} windows={windows} initialKind={template === 'recovery' ? 'weeks' : 'escapes'} onChange={changeWindows} />
 
     <section aria-labelledby="message-title" className="grid gap-3">
       <h2 id="message-title" className="text-lg font-semibold">3 · Mensaje</h2>
@@ -402,7 +407,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
               <Select value={template} onChange={event => changeTemplate(event.target.value as CampaignTemplate)}>
                 {campaign.templates.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
               </Select>
-              <span className="font-normal leading-5 text-muted-foreground">{template === 'escape' ? 'Presenta las estancias desde 3 noches como una forma nueva de venir: puentes, fines de semana largos o unos días de sol.' : 'Invita a volver a quien no ha reservado este año.'}</span>
+              <span className="font-normal leading-5 text-muted-foreground">{TEMPLATE_HINTS[template]}</span>
             </label>
             <div className="grid gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">Texto por idioma</h3>

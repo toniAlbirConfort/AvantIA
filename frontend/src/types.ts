@@ -269,7 +269,7 @@ export type CampaignWindowSuggestions = {
   target_year: number; as_of: string; kind: CampaignWindowKind; period: { start: string; end: string }
   arrival_weekday: number; units: number; weeks: CampaignWindowSuggestion[]
 }
-export type CampaignTemplate = 'recovery' | 'escape'
+export type CampaignTemplate = 'recovery' | 'escape' | 'escape_postcard'
 export type CampaignFilters = {
   target_year: number; base_years: number[]; min_stays: number; channel: string | null
   contact: 'any' | 'email' | 'phone' | 'opt_in'; q: string; month_from: number | null; month_to: number | null

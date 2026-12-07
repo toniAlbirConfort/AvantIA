@@ -434,7 +434,9 @@ def test_escape_template_and_window_labels(client):
     assert campaign["template"] == "escape" and campaign["name"] == "Escapadas 2026-27"
     assert campaign["content"]["es"]["offer"] == "Escapadas desde 3 noches"
     assert campaign["defaults"]["en"] == campaign["content"]["en"]
-    assert {item["code"] for item in campaign["templates"]} == {"recovery", "escape"}
+    assert {item["code"] for item in campaign["templates"]} == {
+        "recovery", "escape", "escape_postcard",
+    }
     for fields in campaign["content"].values():
         assert "3" in fields["offer"]
     updated = client.patch(f"/api/campaigns/{campaign['id']}", json={
@@ -518,3 +520,37 @@ def test_escape_badge_and_family_line(client):
     assert "#FFD23F" not in client.get(
         f"/api/campaigns/{plain['id']}/preview", params={"language": "es"}
     ).json()["html"]
+
+
+def test_escape_postcard_style(client):
+    campaign = client.post("/api/campaigns", json={
+        "template": "escape_postcard", "filters": FILTERS,
+    }).json()
+    assert campaign["name"].startswith("Escapadas")
+    assert {item["code"] for item in campaign["templates"]} >= {"escape", "escape_postcard"}
+    for fields in campaign["content"].values():
+        assert "3" in fields["badge"] and "3" in fields["body"].split("🏡", 1)[1]
+    url = f"/api/campaigns/{campaign['id']}/preview"
+    page = client.get(url, params={"language": "es"}).json()["html"]
+    assert "El invierno se lleva mejor con sol" in page
+    assert "#B4472F" in page and "#F2B84B" in page and "Georgia" in page
+    assert "#275A84" not in page and "#FFD23F" not in page
+    # The draft preview follows the template chosen in the editor, saved or not.
+    plain = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    body = {"content": plain["content"], "offer": plain["offer"], "language": "es"}
+    preview = f"/api/campaigns/{plain['id']}/preview"
+    assert "#275A84" in client.post(preview, json=body).json()["html"]
+    assert "#B4472F" in client.post(
+        preview, json={**body, "template": "escape_postcard"}
+    ).json()["html"]
+    # The Brevo template keeps the postcard look.
+    client.patch(f"/api/campaigns/{campaign['id']}", json={
+        "windows": [{"start": "2026-07-04", "end": "2026-07-07"}],
+    })
+    import io
+    import zipfile
+
+    response = client.get(f"/api/campaigns/{campaign['id']}/export/brevo")
+    assert response.status_code == 200, response.text
+    exported = zipfile.ZipFile(io.BytesIO(response.content)).read("plantilla-es.html").decode()
+    assert "#B4472F" in exported and "{{ contact.FECHAS_1 }}" in exported
