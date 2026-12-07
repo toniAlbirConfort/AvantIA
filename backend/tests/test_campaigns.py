@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.auth import hasher
 from app.campaign_windows import escape_candidates, season_bounds, suggest_windows
@@ -619,3 +619,78 @@ def test_group_bedrooms_reads_the_tariff_group_names():
     assert group_bedrooms("ESTRELLA 2 dormitorios") == 2
     assert group_bedrooms("AVENIDA 3 dormitorios") == 3
     assert group_bedrooms("Grupo SA") is None and group_bedrooms(None) is None
+
+
+def test_brevo_webhook(client, data, monkeypatch):
+    from app.models import MailingEvent, MailingSuppression, Notification
+
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    assert campaign["brevo"]["tag"] == f"avantia-{campaign['id']}"
+    assert campaign["brevo"]["last_event_at"] is None
+    url = "/webhooks/brevo"
+    event = {
+        "id": 1, "camp_id": 77, "email": "Ana@Example.test", "event": "delivered",
+        "tag": f"avantia-{campaign['id']}", "ts_event": 1796650000,
+    }
+    operator = client.headers.pop("Authorization")
+    assert client.post(url, json=event).status_code == 503  # No token configured.
+    monkeypatch.setattr(get_settings(), "brevo_webhook_token", "brevo-test-token")
+    assert client.post(url, json=event).status_code == 401
+    assert client.post(url, json=event, headers={"Authorization": "Bearer otro"}).status_code == 401
+    auth = {"Authorization": "Bearer brevo-test-token"}
+    response = client.post(url, json=event, headers=auth)
+    assert response.status_code == 200 and response.json()["stored"] == 1
+    # The same event again, an event of another campaign (Dania's) and an unknown one.
+    batch = [
+        event,
+        {**event, "tag": "recovery-12", "event": "click"},
+        {**event, "event": "sent"},
+        {**event, "event": "click", "URL": "https://example.test", "ts_event": 1796650100},
+        {**event, "event": "spam", "email": "jan@example.test", "ts_event": 1796650200},
+        {**event, "event": "hard_bounce", "email": "ola@example.test", "reason": "unknown"},
+    ]
+    result = client.post(url, json=batch, headers={"X-Webhook-Token": "brevo-test-token"})
+    assert result.json() == {"status": "ok", "stored": 3, "ignored": 3}
+    assert data.scalar(select(func.count()).select_from(MailingEvent)) == 4
+    suppressed = dict(
+        data.execute(select(MailingSuppression.email, MailingSuppression.reason)).all()
+    )
+    assert suppressed == {"jan@example.test": "spam", "ola@example.test": "hard_bounce"}
+    alert = data.scalar(select(Notification).where(Notification.kind == "campaign.spam_complaint"))
+    assert alert.link == f"/campaigns/{campaign['id']}" and alert.occurrences == 1
+    client.post(url, json={**event, "event": "spam", "email": "mar1@example.test"}, headers=auth)
+    data.refresh(alert)
+    assert alert.occurrences == 2  # One open notification per campaign.
+    assert data.scalar(select(func.count()).select_from(Notification).where(
+        Notification.kind == "campaign.spam_complaint")) == 1
+    # The campaign shows the results and each recipient's strongest outcome.
+    client.headers["Authorization"] = operator
+    detail = client.get(f"/api/campaigns/{campaign['id']}").json()["brevo"]
+    assert detail["counts"]["delivered"] == 1 and detail["counts"]["click"] == 1
+    assert detail["counts"]["spam"] == 2 and detail["counts"]["hard_bounce"] == 1
+    assert detail["last_event_at"]
+    items = client.get(
+        f"/api/campaigns/{campaign['id']}/recipients", params={"status": "all"}
+    ).json()["items"]
+    outcomes = {item["email"]: item["outcome"] for item in items}
+    assert outcomes["ana@example.test"] == "click" and outcomes["jan@example.test"] == "spam"
+    # The suppressed addresses leave the audience when it is recalculated.
+    client.post(f"/api/campaigns/{campaign['id']}/audience")
+    items = client.get(
+        f"/api/campaigns/{campaign['id']}/recipients", params={"status": "excluded"}
+    ).json()["items"]
+    assert {item["email"] for item in items if item["exclusion_reason"] == "suppressed"} >= {
+        "jan@example.test", "ola@example.test",
+    }
+
+
+def test_campaign_public_url_wins_over_the_office_address(monkeypatch):
+    from app.campaigns import public_asset_url, unsubscribe_url
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "public_base_url", "http://192.168.0.158")
+    monkeypatch.setattr(settings, "campaign_public_url", "")
+    assert unsubscribe_url("t").startswith("http://192.168.0.158/")
+    monkeypatch.setattr(settings, "campaign_public_url", "https://holidays.example.test/")
+    assert unsubscribe_url("t") == "https://holidays.example.test/api/public/campaigns/unsubscribe/t"
+    assert public_asset_url("header.jpg").startswith("https://holidays.example.test/api/public/")

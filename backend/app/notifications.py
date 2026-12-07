@@ -87,6 +87,7 @@ KINDS: dict[str, KindSpec] = {
     "job.recovered": KindSpec("action", "admin", "Trabajo interrumpido"),
     "maintenance.done": KindSpec("info", "admin", "Mantenimiento"),
     "reservations.overlap": KindSpec("action", "all", "Posible doble reserva"),
+    "campaign.spam_complaint": KindSpec("action", "all", "Queja de spam en una campaña"),
     "reservations.amounts": KindSpec("info", "admin", "Importes descuadrados"),
     "reservations.inactive": KindSpec("info", "admin", "Reservas en apartamentos inactivos"),
     "reservations.unknown": KindSpec("action", "admin", "Reservas en apartamentos sin catálogo"),

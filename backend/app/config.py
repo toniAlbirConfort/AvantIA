@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     app_secret: str = ""
     cors_origin: str = "http://localhost:15173"
     public_base_url: str = "http://localhost:15173"
+    # Public address of the campaign images and unsubscribe links, reachable by guests
+    # (the VPS proxy). Empty: PUBLIC_BASE_URL, which may only work inside the office.
+    campaign_public_url: str = ""
     availability_max_age_hours: int = 6
     availability_source: str = "csv"
     overdue_minutes: int = 15
@@ -38,6 +41,8 @@ class Settings(BaseSettings):
     gowa_device_id: str = "avantia"
     gowa_internal_chat_id: str = ""
     github_deploy_webhook_secret: str = ""
+    # Token Brevo sends with each campaign event (Authorization: Bearer). Empty: disabled.
+    brevo_webhook_token: str = ""
     deploy_signal_path: str = "/run/avantia-deploy/request.json"
     imap_host: str = ""
     imap_port: int = 993
