@@ -383,13 +383,110 @@ ESCAPE_CONTENT = {
         "cta_label": "Bestill kortferien min",
     },
 }
+# The same short-break offer, told as winter sun and time off, for the postcard layout.
+ESCAPE_POSTCARD_CONTENT = {
+    "es": {
+        "subject": "¿Te escapas al sol de Albir este invierno? ☀️",
+        "preheader": "Escapadas desde 3 noches: un paseo por la playa, una comida al sol y unos "
+                     "días para desconectar.",
+        "badge": "☀️ Escapada · desde 3 noches",
+        "headline": "El invierno se lleva mejor con sol",
+        "body": "Seguro que aún te acuerdas de {alojamiento} en {ultima_estancia}. Este invierno "
+                "puedes volver unos días: un paseo por la playa, una comida al sol y "
+                "desconectar sin prisas, desde 3 noches.\n\n"
+                "🏡 Si te apetece venir en familia, en nuestros apartamentos de 3 dormitorios "
+                "hay sitio para todos.",
+        "offer": "Escapadas de invierno desde 3 noches",
+        "cta_label": "Elegir mis fechas",
+    },
+    "en": {
+        "subject": "Fancy some Albir sunshine this winter? ☀️",
+        "preheader": "Short breaks from 3 nights: a walk on the beach, lunch in the sun and a "
+                     "few days to unwind.",
+        "badge": "☀️ Short break · from 3 nights",
+        "headline": "Winter is better with sunshine",
+        "body": "We are sure you still remember {alojamiento} in {ultima_estancia}. This winter "
+                "you can come back for a few days: a walk on the beach, lunch in the sun and "
+                "time to unwind at your own pace, from 3 nights.\n\n"
+                "🏡 If you would like to come as a family, our 3-bedroom apartments have room "
+                "for everyone.",
+        "offer": "Winter short breaks from 3 nights",
+        "cta_label": "Choose my dates",
+    },
+    "fr": {
+        "subject": "Un peu de soleil à Albir cet hiver ? ☀️",
+        "preheader": "Courts séjours à partir de 3 nuits : une balade sur la plage, un déjeuner "
+                     "au soleil et quelques jours pour décompresser.",
+        "badge": "☀️ Court séjour · dès 3 nuits",
+        "headline": "L’hiver se vit mieux au soleil",
+        "body": "Vous vous souvenez sûrement de {alojamiento} en {ultima_estancia}. Cet hiver, "
+                "vous pouvez revenir quelques jours : une balade sur la plage, un déjeuner au "
+                "soleil et le temps de décompresser sans vous presser, à partir de 3 nuits.\n\n"
+                "🏡 Envie de venir en famille ? Nos appartements de 3 chambres ont de la place "
+                "pour tout le monde.",
+        "offer": "Courts séjours d’hiver à partir de 3 nuits",
+        "cta_label": "Choisir mes dates",
+    },
+    "de": {
+        "subject": "Lust auf Wintersonne in Albir? ☀️",
+        "preheader": "Kurzurlaub ab 3 Nächten: ein Spaziergang am Strand, ein Mittagessen in "
+                     "der Sonne und ein paar Tage zum Abschalten.",
+        "badge": "☀️ Kurzurlaub · ab 3 Nächten",
+        "headline": "Mit Sonne ist der Winter schöner",
+        "body": "Sicher erinnern Sie sich noch an {alojamiento} im {ultima_estancia}. Diesen "
+                "Winter können Sie für ein paar Tage zurückkommen: ein Spaziergang am Strand, "
+                "ein Mittagessen in der Sonne und in aller Ruhe abschalten, ab 3 Nächten.\n\n"
+                "🏡 Lust, mit der Familie zu kommen? In unseren Apartments mit 3 Schlafzimmern "
+                "ist Platz für alle.",
+        "offer": "Winter-Kurzurlaub ab 3 Nächten",
+        "cta_label": "Meine Termine wählen",
+    },
+    "nl": {
+        "subject": "Zin in wat zon in Albir deze winter? ☀️",
+        "preheader": "Korte breaks vanaf 3 nachten: een strandwandeling, lunchen in de zon en "
+                     "een paar dagen ontspannen.",
+        "badge": "☀️ Korte break · vanaf 3 nachten",
+        "headline": "De winter is fijner met zon",
+        "body": "U herinnert zich vast nog {alojamiento} in {ultima_estancia}. Deze winter kunt "
+                "u een paar dagen terugkomen: een wandeling over het strand, lunchen in de zon "
+                "en rustig ontspannen, vanaf 3 nachten.\n\n"
+                "🏡 Komt u graag met het gezin? In onze appartementen met 3 slaapkamers is plek "
+                "voor iedereen.",
+        "offer": "Winterbreaks vanaf 3 nachten",
+        "cta_label": "Mijn data kiezen",
+    },
+    "nb": {
+        "subject": "Lyst på litt sol i Albir i vinter? ☀️",
+        "preheader": "Kortferie fra 3 netter: en tur på stranden, lunsj i solen og noen dager "
+                     "med ro.",
+        "badge": "☀️ Kortferie · fra 3 netter",
+        "headline": "Vinteren er bedre med sol",
+        "body": "Du husker sikkert {alojamiento} i {ultima_estancia}. I vinter kan du komme "
+                "tilbake noen dager: en tur langs stranden, lunsj i solen og tid til å senke "
+                "skuldrene, fra 3 netter.\n\n"
+                "🏡 Har du lyst til å ta med familien? I leilighetene våre med 3 soverom er det "
+                "plass til alle.",
+        "offer": "Vinterkortferie fra 3 netter",
+        "cta_label": "Velg mine datoer",
+    },
+}
 for _fields in DEFAULT_CONTENT.values():
     _fields.setdefault("badge", "")
+# Each template brings its texts and the look of the email (see STYLES).
 TEMPLATES = {
-    "recovery": {"label": "Recuperación", "content": DEFAULT_CONTENT},
-    "escape": {"label": "Escapada", "content": ESCAPE_CONTENT},
+    "recovery": {"label": "Recuperación", "content": DEFAULT_CONTENT, "style": "classic"},
+    "escape": {"label": "Escapada", "content": ESCAPE_CONTENT, "style": "classic"},
+    "escape_postcard": {
+        "label": "Escapada · Postal", "content": ESCAPE_POSTCARD_CONTENT, "style": "postcard",
+    },
 }
 DEFAULT_TEMPLATE = "recovery"
+# Templates that sell short breaks: their campaigns are named and dated as escapadas.
+ESCAPE_TEMPLATES = ("escape", "escape_postcard")
+
+
+def template_style(code: str | None) -> str:
+    return TEMPLATES.get(code or DEFAULT_TEMPLATE, TEMPLATES[DEFAULT_TEMPLATE])["style"]
 # Fixed pieces of the free-dates block, per language.
 WINDOW_TEXT = {
     "es": {
@@ -522,7 +619,7 @@ def season_label(filters: dict) -> str:
 
 
 def default_name(filters: dict, template: str = DEFAULT_TEMPLATE) -> str:
-    prefix = "Escapadas" if template == "escape" else "Recuperación"
+    prefix = "Escapadas" if template in ESCAPE_TEMPLATES else "Recuperación"
     return f"{prefix} {season_label(filters)}"
 
 
@@ -810,6 +907,25 @@ INK = "#1C1E1F"
 MUTED = "#5B6066"
 ACCENT = "#275A84"  # Deep blue of the letterhead; white text on it passes AA.
 SUN = "#FFD23F"  # Sunny yellow of the badge: always a background, under dark text.
+TERRACOTTA = "#B4472F"  # White text on it: 5.4:1; on the sand card it passes AA as text.
+GOLD = "#F2B84B"  # Warm gold of the postcard stamp, under dark text.
+# The look of each layout. "classic" is the blue letterhead; "postcard" swaps the cold blue
+# and lemon yellow for sand, terracotta and gold, leaving the blue to the photo.
+STYLES = {
+    "classic": {
+        "page": "#EAF1F7", "card": "#FFFFFF", "accent": ACCENT, "rule": SUN,
+        "badge": f"background:{SUN};border-radius:999px;{FONT}font-size:14px;",
+        "headline": f"{FONT}font-size:26px;", "offer_bg": "#EAF3FA", "box_bg": "#F4F8FC",
+        "line": "#D3E3EF",
+    },
+    "postcard": {
+        "page": "#EFE4D0", "card": "#FBF4E6", "accent": TERRACOTTA, "rule": TERRACOTTA,
+        "badge": f"background:{GOLD};border:2px dashed {TERRACOTTA};border-radius:4px;{FONT}"
+                 "font-size:13px;letter-spacing:1px;text-transform:uppercase;",
+        "headline": "font-family:Georgia,'Times New Roman',serif;font-size:30px;",
+        "offer_bg": "#FFFBF3", "box_bg": "#FFFBF3", "line": "#EADBC2",
+    },
+}
 
 
 PUBLIC_ASSETS = {"header.jpg": HEADER, "signature.png": SIGNATURE}
@@ -819,13 +935,19 @@ def public_asset_url(name: str) -> str:
     return f"{public_base()}/api/public/campaigns/assets/{name}"
 
 
-def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool = False) -> str:
+def _layout(
+    language: str, parts: dict, unsubscribe: str, *, hosted_images: bool = False,
+    style: str = "classic",
+) -> str:
     """The email HTML. Images are embedded, or linked from AvantIA's public URL when the
     email is sent by another platform (``hosted_images``): webmail drops embedded images
     in bulk mail. ``parts`` may carry raw template markup around the free-dates block and
     each of its rows (``windows_open``/``windows_close``, ``open``/``close``), for the
-    conditionals of an exported template; it is inserted as is, unescaped.
+    conditionals of an exported template; it is inserted as is, unescaped. ``style`` picks
+    the colours and type of STYLES.
     """
+    look = STYLES.get(style, STYLES["classic"])
+    accent = look["accent"]
     chrome = CHROME[language]
     company = html.escape(company_name())
     site = site_url()
@@ -853,7 +975,7 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
                 f'<p style="margin:14px 0 0;{FONT}font-size:13px;color:{MUTED}">'
                 f'{html.escape(chrome["code"])}</p>'
                 f'<p style="margin:4px 0 0"><span style="display:inline-block;padding:8px 14px;'
-                f'border:2px dashed {ACCENT};border-radius:6px;font-family:Consolas,Menlo,'
+                f'border:2px dashed {accent};border-radius:6px;font-family:Consolas,Menlo,'
                 f'monospace;font-size:20px;font-weight:bold;letter-spacing:2px;color:{INK};'
                 f'background:#FFFFFF">{html.escape(parts["code"])}</span></p>'
             )
@@ -866,10 +988,11 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         offer_rows = (
             '<tr><td style="padding:8px 32px 8px">'
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            f'style="background:#EAF3FA;border-left:4px solid {ACCENT};border-radius:6px">'
+            f'style="background:{look["offer_bg"]};border-left:4px solid {accent};'
+            'border-radius:6px">'
             '<tr><td style="padding:18px 20px">'
             f'<p style="margin:0;{FONT}font-size:12px;font-weight:bold;letter-spacing:1px;'
-            f'text-transform:uppercase;color:{ACCENT}">{html.escape(chrome["offer_title"])}</p>'
+            f'text-transform:uppercase;color:{accent}">{html.escape(chrome["offer_title"])}</p>'
             f'<p style="margin:6px 0 0;{FONT}font-size:20px;font-weight:bold;line-height:1.35;'
             f'color:{INK}">{html.escape(parts["offer"])}</p>'
             f"{code}{deadline}</td></tr></table></td></tr>"
@@ -879,7 +1002,7 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         # Plain text in a table, so the dates show even when images are blocked.
         cells = "".join(
             row.get("open", "")
-            + '<tr><td style="padding:12px 16px;border-top:1px solid #D3E3EF">'
+            + f'<tr><td style="padding:12px 16px;border-top:1px solid {look["line"]}">'
             f'<p style="margin:0;{FONT}font-size:16px;font-weight:bold;line-height:1.4;'
             f'color:{INK}">{html.escape(row["dates"])}</p>'
             f'<p style="margin:2px 0 0;{FONT}font-size:14px;line-height:1.5;color:{MUTED}">'
@@ -891,10 +1014,11 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
             parts.get("windows_open", "")
             + '<tr><td style="padding:8px 32px 8px">'
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            'style="background:#F4F8FC;border:1px solid #D3E3EF;border-radius:6px">'
+            f'style="background:{look["box_bg"]};border:1px solid {look["line"]};'
+            'border-radius:6px">'
             '<tr><td style="padding:14px 16px 10px">'
             f'<p style="margin:0;{FONT}font-size:12px;font-weight:bold;letter-spacing:1px;'
-            f'text-transform:uppercase;color:{ACCENT}">'
+            f'text-transform:uppercase;color:{accent}">'
             f'{html.escape(WINDOW_TEXT[language]["title"])}</p></td></tr>{cells}</table>'
             f'<p style="margin:10px 0 0;{FONT}font-size:13px;line-height:1.5;color:{MUTED}">'
             f'{html.escape(parts["windows_note"])}</p></td></tr>'
@@ -905,7 +1029,7 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         button = (
             '<tr><td align="center" style="padding:20px 32px 8px">'
             f'<a href="{html.escape(parts["cta_url"])}" target="_blank" '
-            f'style="display:inline-block;padding:14px 28px;background:{ACCENT};'
+            f'style="display:inline-block;padding:14px 28px;background:{accent};'
             f'border-radius:6px;{FONT}font-size:16px;font-weight:bold;color:#FFFFFF;'
             f'text-decoration:none">{html.escape(parts["cta_label"])}</a></td></tr>'
         )
@@ -916,14 +1040,14 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         # Outlook keeps the size of the rule.
         badge = (
             '<tr><td style="padding:24px 32px 0"><span style="display:inline-block;'
-            f'padding:6px 14px;background:{SUN};border-radius:999px;{FONT}font-size:14px;'
-            f'font-weight:bold;line-height:1.4;color:{INK}">{html.escape(parts["badge"])}'
+            f'padding:6px 14px;{look["badge"]}font-weight:bold;line-height:1.4;'
+            f'color:{INK}">{html.escape(parts["badge"])}'
             "</span></td></tr>"
         )
         headline_top = "14px"
         underline = (
             '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:12px">'
-            f'<tr><td width="64" height="5" style="width:64px;height:5px;background:{SUN};'
+            f'<tr><td width="64" height="5" style="width:64px;height:5px;background:{look["rule"]};'
             'border-radius:3px;font-size:0;line-height:0">&nbsp;</td></tr></table>'
         )
     signature = html.escape(chrome["signature"].format(company=company_name()))
@@ -949,18 +1073,18 @@ def _layout(language: str, parts: dict, unsubscribe: str, *, hosted_images: bool
         f'<html lang="{language}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{html.escape(parts['subject'])}</title></head>"
-        '<body style="margin:0;padding:0;background:#EAF1F7">'
+        f'<body style="margin:0;padding:0;background:{look["page"]}">'
         '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">'
         f"{html.escape(parts['preheader'])}</div>"
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="background:#EAF1F7"><tr><td align="center" style="padding:24px 12px">'
+        f'style="background:{look["page"]}"><tr><td align="center" style="padding:24px 12px">'
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
-        'style="width:100%;max-width:600px;background:#FFFFFF;border-radius:10px;'
+        f'style="width:100%;max-width:600px;background:{look["card"]};border-radius:10px;'
         'overflow:hidden">'
         f"{header}"
         f"{badge}"
-        f'<tr><td style="padding:{headline_top} 32px 4px"><h1 style="margin:0;{FONT}'
-        f'font-size:26px;line-height:1.25;font-weight:bold;color:{INK}">'
+        f'<tr><td style="padding:{headline_top} 32px 4px"><h1 style="margin:0;'
+        f'{look["headline"]}line-height:1.25;font-weight:bold;color:{INK}">'
         f'{html.escape(parts["headline"])}</h1>{underline}</td></tr>'
         f'<tr><td style="padding:18px 32px 0">'
         f'<p style="{paragraph}">{parts.get("greeting_html") or html.escape(parts["greeting"])}'
@@ -1081,7 +1205,7 @@ def render(
         "to": recipient.email if recipient is not None else None,
         "subject": parts["subject"],
         "preheader": parts["preheader"],
-        "html": _layout(used, parts, unsubscribe),
+        "html": _layout(used, parts, unsubscribe, style=template_style(campaign.template)),
         "text": _text(used, parts, unsubscribe),
         "unsubscribe_url": unsubscribe,
         "windows": [

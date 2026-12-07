@@ -674,7 +674,8 @@ class MailingCampaign(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150))
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    # Which proposed texts the campaign started from: "recovery" or "escape".
+    # Which proposed texts the campaign started from (campaigns.TEMPLATES); it also sets the
+    # look of the email.
     template: Mapped[str] = mapped_column(
         String(30), default="recovery", server_default="recovery"
     )

@@ -67,7 +67,7 @@ class FiltersIn(BaseModel):
     month_to: int | None = Field(default=None, ge=1, le=12)
 
 
-Template = Literal["recovery", "escape"]
+Template = Literal["recovery", "escape", "escape_postcard"]
 
 
 class CampaignIn(BaseModel):
@@ -373,6 +373,8 @@ class PreviewIn(BaseModel):
     windows: list[dict[str, str]] = Field(default_factory=list, max_length=50)
     language: str = Field(default=FALLBACK_LANGUAGE, max_length=10)
     recipient_id: int | None = None
+    # The proposed texts chosen in the editor: they also set the look of the email.
+    template: Template | None = None
 
 
 @router.post("/api/campaigns/{campaign_id}/preview")
@@ -381,6 +383,7 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
     try:
         draft = MailingCampaign(
             id=campaign.id, name=campaign.name,
+            template=payload.template or campaign.template,
             content=validate_content(payload.content), offer=validate_offer(payload.offer),
             windows=validate_windows(payload.windows),
         )
@@ -413,6 +416,7 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
     try:
         draft = MailingCampaign(
             id=campaign.id, name=campaign.name,
+            template=payload.template or campaign.template,
             content=validate_content(payload.content), offer=validate_offer(payload.offer),
             windows=validate_windows(payload.windows),
         )

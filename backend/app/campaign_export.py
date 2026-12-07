@@ -42,6 +42,7 @@ from app.campaigns import (
     _window_rows,
     public_base,
     sender,
+    template_style,
 )
 from app.models import MailingCampaign, MailingRecipient
 
@@ -135,7 +136,10 @@ def template(campaign: MailingCampaign, language: str, *, today: date | None = N
     return {
         "subject": parts["subject"],
         "preheader": parts["preheader"],
-        "html": _layout(language, parts, "{{ unsubscribe }}", hosted_images=True),
+        "html": _layout(
+            language, parts, "{{ unsubscribe }}", hosted_images=True,
+            style=template_style(campaign.template),
+        ),
         "unknown": sorted(unknown),
     }
 
