@@ -30,8 +30,9 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app import campaign_windows
 from app.analytics import SOLD_STATUSES
-from app.campaign_windows import pick_windows
+from app.campaign_windows import guest_bedrooms, pick_windows
 from app.config import get_settings
 from app.customers import fold, is_ota_email
 from app.models import Customer, MailingCampaign, MailingRecipient, MailingSuppression
@@ -78,13 +79,17 @@ FILTER_KEYS = (
     "target_year", "base_years", "min_stays", "channel", "contact", "q", "month_from",
     "month_to",
 )
-# The badge is optional: a short line in a yellow label above the headline.
+# The badge is optional: a short line in a yellow label above the headline. Each guest
+# also gets, under the message, the line for the size of the apartment of their last stay
+# (line_1, line_2, line_3: bedrooms); a size without a line, or unknown, adds nothing.
+ROOM_LINES = {1: "line_1", 2: "line_2", 3: "line_3"}
 CONTENT_FIELDS = (
-    "subject", "preheader", "badge", "headline", "body", "offer", "cta_label",
+    "subject", "preheader", "badge", "headline", "body", *ROOM_LINES.values(), "offer",
+    "cta_label",
 )
 CONTENT_LIMITS = {
     "subject": 150, "preheader": 200, "headline": 120, "body": 5000, "offer": 200,
-    "cta_label": 60, "badge": 60,
+    "cta_label": 60, "badge": 60, **{field: 300 for field in ROOM_LINES.values()},
 }
 
 MONTHS = {
@@ -303,9 +308,7 @@ ESCAPE_CONTENT = {
         "headline": "Un poco de Albir, cuando te apetezca",
         "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia}. Como ya nos "
                 "conoces, queremos que seas de los primeros en saberlo: este invierno puedes "
-                "volver a Albir en formato escapada, desde 3 noches.\n\n"
-                "🏡 ¿Y si esta vez vienes con tu familia? En nuestros apartamentos de "
-                "3 dormitorios hay sitio para todos.",
+                "volver a Albir en formato escapada, desde 3 noches.",
         "offer": "Escapadas desde 3 noches",
         "cta_label": "Reservar mi escapada",
     },
@@ -317,9 +320,7 @@ ESCAPE_CONTENT = {
         "headline": "A little Albir, whenever you fancy it",
         "body": "We loved having you at {alojamiento} in {ultima_estancia}. As you already "
                 "know us, we wanted you to be among the first to hear: this winter you can "
-                "come back to Albir for a short break, from 3 nights.\n\n"
-                "🏡 Why not bring the whole family this time? Our 3-bedroom apartments have "
-                "room for everyone.",
+                "come back to Albir for a short break, from 3 nights.",
         "offer": "Short breaks from 3 nights",
         "cta_label": "Book my short break",
     },
@@ -332,9 +333,7 @@ ESCAPE_CONTENT = {
         "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia}. "
                 "Comme vous nous connaissez déjà, nous tenions à ce que vous soyez parmi les "
                 "premiers informés : cet hiver, vous pouvez revenir à Albir pour un court "
-                "séjour, à partir de 3 nuits.\n\n"
-                "🏡 Et si, cette fois, vous veniez en famille ? Nos appartements de "
-                "3 chambres ont de la place pour tout le monde.",
+                "séjour, à partir de 3 nuits.",
         "offer": "Courts séjours à partir de 3 nuits",
         "cta_label": "Réserver mon court séjour",
     },
@@ -347,9 +346,7 @@ ESCAPE_CONTENT = {
         "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
                 "zu haben. Weil Sie uns schon kennen, sollen Sie es als Erste erfahren: "
                 "Diesen Winter können Sie Albir auch als Kurzurlaub genießen, ab 3 "
-                "Nächten.\n\n"
-                "🏡 Wie wäre es diesmal mit der ganzen Familie? In unseren Apartments mit "
-                "3 Schlafzimmern ist Platz für alle.",
+                "Nächten.",
         "offer": "Kurzurlaub ab 3 Nächten",
         "cta_label": "Kurzurlaub buchen",
     },
@@ -361,9 +358,7 @@ ESCAPE_CONTENT = {
         "headline": "Een beetje Albir, wanneer het u uitkomt",
         "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. Omdat "
                 "u ons al kent, willen we dat u het als een van de eersten hoort: deze winter "
-                "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.\n\n"
-                "🏡 Komt u deze keer met het hele gezin? In onze appartementen met "
-                "3 slaapkamers is plek voor iedereen.",
+                "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.",
         "offer": "Korte breaks vanaf 3 nachten",
         "cta_label": "Mijn korte break boeken",
     },
@@ -376,9 +371,7 @@ ESCAPE_CONTENT = {
         "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}. Siden "
                 "du allerede kjenner oss, vil vi at du skal være blant de første som får "
                 "vite det: denne vinteren kan du komme tilbake til Albir på kortferie, fra "
-                "3 netter.\n\n"
-                "🏡 Hva med å ta med hele familien denne gangen? I leilighetene våre med "
-                "3 soverom er det plass til alle.",
+                "3 netter.",
         "offer": "Kortferie fra 3 netter",
         "cta_label": "Bestill kortferien min",
     },
@@ -393,9 +386,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "El invierno se lleva mejor con sol",
         "body": "Seguro que aún te acuerdas de {alojamiento} en {ultima_estancia}. Este invierno "
                 "puedes volver unos días: un paseo por la playa, una comida al sol y "
-                "desconectar sin prisas, desde 3 noches.\n\n"
-                "🏡 Si te apetece venir en familia, en nuestros apartamentos de 3 dormitorios "
-                "hay sitio para todos.",
+                "desconectar sin prisas, desde 3 noches.",
         "offer": "Escapadas de invierno desde 3 noches",
         "cta_label": "Elegir mis fechas",
     },
@@ -407,9 +398,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "Winter is better with sunshine",
         "body": "We are sure you still remember {alojamiento} in {ultima_estancia}. This winter "
                 "you can come back for a few days: a walk on the beach, lunch in the sun and "
-                "time to unwind at your own pace, from 3 nights.\n\n"
-                "🏡 If you would like to come as a family, our 3-bedroom apartments have room "
-                "for everyone.",
+                "time to unwind at your own pace, from 3 nights.",
         "offer": "Winter short breaks from 3 nights",
         "cta_label": "Choose my dates",
     },
@@ -421,9 +410,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "L’hiver se vit mieux au soleil",
         "body": "Vous vous souvenez sûrement de {alojamiento} en {ultima_estancia}. Cet hiver, "
                 "vous pouvez revenir quelques jours : une balade sur la plage, un déjeuner au "
-                "soleil et le temps de décompresser sans vous presser, à partir de 3 nuits.\n\n"
-                "🏡 Envie de venir en famille ? Nos appartements de 3 chambres ont de la place "
-                "pour tout le monde.",
+                "soleil et le temps de décompresser sans vous presser, à partir de 3 nuits.",
         "offer": "Courts séjours d’hiver à partir de 3 nuits",
         "cta_label": "Choisir mes dates",
     },
@@ -435,9 +422,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "Mit Sonne ist der Winter schöner",
         "body": "Sicher erinnern Sie sich noch an {alojamiento} im {ultima_estancia}. Diesen "
                 "Winter können Sie für ein paar Tage zurückkommen: ein Spaziergang am Strand, "
-                "ein Mittagessen in der Sonne und in aller Ruhe abschalten, ab 3 Nächten.\n\n"
-                "🏡 Lust, mit der Familie zu kommen? In unseren Apartments mit 3 Schlafzimmern "
-                "ist Platz für alle.",
+                "ein Mittagessen in der Sonne und in aller Ruhe abschalten, ab 3 Nächten.",
         "offer": "Winter-Kurzurlaub ab 3 Nächten",
         "cta_label": "Meine Termine wählen",
     },
@@ -449,9 +434,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "De winter is fijner met zon",
         "body": "U herinnert zich vast nog {alojamiento} in {ultima_estancia}. Deze winter kunt "
                 "u een paar dagen terugkomen: een wandeling over het strand, lunchen in de zon "
-                "en rustig ontspannen, vanaf 3 nachten.\n\n"
-                "🏡 Komt u graag met het gezin? In onze appartementen met 3 slaapkamers is plek "
-                "voor iedereen.",
+                "en rustig ontspannen, vanaf 3 nachten.",
         "offer": "Winterbreaks vanaf 3 nachten",
         "cta_label": "Mijn data kiezen",
     },
@@ -463,15 +446,62 @@ ESCAPE_POSTCARD_CONTENT = {
         "headline": "Vinteren er bedre med sol",
         "body": "Du husker sikkert {alojamiento} i {ultima_estancia}. I vinter kan du komme "
                 "tilbake noen dager: en tur langs stranden, lunsj i solen og tid til å senke "
-                "skuldrene, fra 3 netter.\n\n"
-                "🏡 Har du lyst til å ta med familien? I leilighetene våre med 3 soverom er det "
-                "plass til alle.",
+                "skuldrene, fra 3 netter.",
         "offer": "Vinterkortferie fra 3 netter",
         "cta_label": "Velg mine datoer",
     },
 }
+# The line each guest gets for the size of the apartment of their last stay.
+ROOM_LINE_CONTENT = {
+    "es": {
+        "line_1": "✨ Tu rincón en Albir te espera para unos días sin prisas.",
+        "line_2": "🏡 Nuestros apartamentos de 2 dormitorios te esperan, con espacio para venir "
+                  "con quien quieras.",
+        "line_3": "🏡 Nuestros apartamentos de 3 dormitorios te esperan, con sitio para toda la "
+                  "familia.",
+    },
+    "en": {
+        "line_1": "✨ Your little corner of Albir is waiting for a few unhurried days.",
+        "line_2": "🏡 Our 2-bedroom apartments are waiting for you, with room to come with whoever "
+                  "you like.",
+        "line_3": "🏡 Our 3-bedroom apartments are waiting for you, with room for the whole "
+                  "family.",
+    },
+    "fr": {
+        "line_1": "✨ Votre petit coin d’Albir vous attend pour quelques jours sans vous presser.",
+        "line_2": "🏡 Nos appartements de 2 chambres vous attendent, avec de la place pour venir "
+                  "avec qui vous voulez.",
+        "line_3": "🏡 Nos appartements de 3 chambres vous attendent, avec de la place pour toute "
+                  "la famille.",
+    },
+    "de": {
+        "line_1": "✨ Ihr kleines Stück Albir wartet auf ein paar entspannte Tage.",
+        "line_2": "🏡 Unsere Apartments mit 2 Schlafzimmern warten auf Sie – mit Platz für alle, "
+                  "die Sie mitbringen möchten.",
+        "line_3": "🏡 Unsere Apartments mit 3 Schlafzimmern warten auf Sie – mit Platz für die "
+                  "ganze Familie.",
+    },
+    "nl": {
+        "line_1": "✨ Uw eigen plekje in Albir wacht op u voor een paar ontspannen dagen.",
+        "line_2": "🏡 Onze appartementen met 2 slaapkamers wachten op u, met plek voor wie u maar "
+                  "wilt meenemen.",
+        "line_3": "🏡 Onze appartementen met 3 slaapkamers wachten op u, met plek voor het hele "
+                  "gezin.",
+    },
+    "nb": {
+        "line_1": "✨ Din lille plass i Albir venter på noen rolige dager.",
+        "line_2": "🏡 Leilighetene våre med 2 soverom venter på deg, med plass til dem du vil ta "
+                  "med.",
+        "line_3": "🏡 Leilighetene våre med 3 soverom venter på deg, med plass til hele familien.",
+    },
+}
+for _content in (ESCAPE_CONTENT, ESCAPE_POSTCARD_CONTENT):
+    for _language, _fields in _content.items():
+        _fields.update(ROOM_LINE_CONTENT[_language])
 for _fields in DEFAULT_CONTENT.values():
     _fields.setdefault("badge", "")
+    for _field in ROOM_LINES.values():
+        _fields.setdefault(_field, "")
 # Each template brings its texts and the look of the email (see STYLES).
 TEMPLATES = {
     "recovery": {"label": "Recuperación", "content": DEFAULT_CONTENT, "style": "classic"},
@@ -493,6 +523,8 @@ WINDOW_TEXT = {
         "title": "Fechas libres para ti",
         "own_free": "{property} está libre",
         "others_free": "Apartamentos disponibles en Albir",
+        "type_free": ("Apartamentos de 1 dormitorio disponibles en Albir",
+                      "Apartamentos de {n} dormitorios disponibles en Albir"),
         "nights": ("{n} noche", "{n} noches"),
         "range_same_month": "Del {d1} al {d2} de {month} de {year}",
         "range_same_year": "Del {d1} de {m1} al {d2} de {m2} de {year}",
@@ -504,6 +536,8 @@ WINDOW_TEXT = {
         "title": "Free dates for you",
         "own_free": "{property} is available",
         "others_free": "Apartments available in Albir",
+        "type_free": ("1-bedroom apartments available in Albir",
+                      "{n}-bedroom apartments available in Albir"),
         "nights": ("{n} night", "{n} nights"),
         "range_same_month": "{d1}–{d2} {month} {year}",
         "range_same_year": "{d1} {m1} – {d2} {m2} {year}",
@@ -515,6 +549,8 @@ WINDOW_TEXT = {
         "title": "Des dates libres pour vous",
         "own_free": "{property} est disponible",
         "others_free": "Appartements disponibles à Albir",
+        "type_free": ("Appartements avec 1 chambre disponibles à Albir",
+                      "Appartements avec {n} chambres disponibles à Albir"),
         "nights": ("{n} nuit", "{n} nuits"),
         "range_same_month": "Du {d1} au {d2} {month} {year}",
         "range_same_year": "Du {d1} {m1} au {d2} {m2} {year}",
@@ -526,6 +562,8 @@ WINDOW_TEXT = {
         "title": "Freie Termine für Sie",
         "own_free": "{property} ist frei",
         "others_free": "Freie Apartments in Albir",
+        "type_free": ("Freie Apartments mit 1 Schlafzimmer in Albir",
+                      "Freie Apartments mit {n} Schlafzimmern in Albir"),
         "nights": ("{n} Nacht", "{n} Nächte"),
         "range_same_month": "{d1}.–{d2}. {month} {year}",
         "range_same_year": "{d1}. {m1} – {d2}. {m2} {year}",
@@ -538,6 +576,8 @@ WINDOW_TEXT = {
         "title": "Vrije data voor u",
         "own_free": "{property} is beschikbaar",
         "others_free": "Appartementen beschikbaar in Albir",
+        "type_free": ("Appartementen met 1 slaapkamer beschikbaar in Albir",
+                      "Appartementen met {n} slaapkamers beschikbaar in Albir"),
         "nights": ("{n} nacht", "{n} nachten"),
         "range_same_month": "{d1}–{d2} {month} {year}",
         "range_same_year": "{d1} {m1} – {d2} {m2} {year}",
@@ -549,6 +589,8 @@ WINDOW_TEXT = {
         "title": "Ledige datoer for deg",
         "own_free": "{property} er ledig",
         "others_free": "Ledige leiligheter i Albir",
+        "type_free": ("Ledige leiligheter med 1 soverom i Albir",
+                      "Ledige leiligheter med {n} soverom i Albir"),
         "nights": ("{n} natt", "{n} netter"),
         "range_same_month": "{d1}.–{d2}. {month} {year}",
         "range_same_year": "{d1}. {m1} – {d2}. {m2} {year}",
@@ -559,7 +601,7 @@ WINDOW_TEXT = {
 }
 # A plausible guest so the operator can preview a language nobody in the audience speaks.
 SAMPLE_GUEST = {
-    "first_name": "Ana", "property_name": "Apartamento de ejemplo",
+    "first_name": "Ana", "property_name": "Apartamento de ejemplo", "bedrooms": 3,
     "last_stay_start": "2025-08-01", "stays": 2, "months": [7, 8],
 }
 VARIABLE_RE = re.compile(r"\{([a-z_]+)\}")
@@ -637,6 +679,7 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
         )
     }
     suppressed = set(db.scalars(select(MailingSuppression.email)))
+    sizes = campaign_windows.property_bedrooms(db)
     linked = [item["avantio_id"] for item in result["items"] if item.get("avantio_id")]
     first_names = dict(
         db.execute(
@@ -698,6 +741,10 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
                 "last_property_id": last["property_id"] if last else item.get("property_id"),
                 "last_property_name": (
                     last["property_name"] if last else item.get("property_name")
+                ),
+                # Bedrooms of that apartment, for the line and dates of its size.
+                "bedrooms": sizes.get(
+                    last["property_id"] if last else item.get("property_id")
                 ),
                 # Arrival months of their stays, to offer the dates they usually come.
                 "months": sorted({stay["start_date"].month for stay in stays}),
@@ -846,13 +893,25 @@ def _window_rows(language: str, windows: list[dict], property_name: str | None) 
     for window in windows:
         nights = (date.fromisoformat(window["end"]) - date.fromisoformat(window["start"])).days
         one, many = text["nights"]
+        if window.get("own_free") and property_name:
+            detail = text["own_free"].format(property=property_name)
+        elif window.get("type_free") and window.get("bedrooms"):
+            single, plural = text["type_free"]
+            detail = (single if window["bedrooms"] == 1 else plural).format(n=window["bedrooms"])
+        else:
+            detail = text["others_free"]
         rows.append({
             "dates": _date_range(language, window["start"], window["end"]),
             "nights": (one if nights == 1 else many).format(n=nights),
-            "detail": text["own_free"].format(property=property_name)
-            if window.get("own_free") and property_name else text["others_free"],
+            "detail": detail,
         })
     return rows
+
+
+def room_line(fields: dict, size: int | None) -> str:
+    """The raw line of the content for an apartment of ``size`` bedrooms, or nothing."""
+    field = ROOM_LINES.get(size or 0)
+    return fields.get(field, "") if field else ""
 
 
 def _last_property(guest: dict) -> str | None:
@@ -1050,6 +1109,13 @@ def _layout(
             f'<tr><td width="64" height="5" style="width:64px;height:5px;background:{look["rule"]};'
             'border-radius:3px;font-size:0;line-height:0">&nbsp;</td></tr></table>'
         )
+    room = ""
+    if parts.get("room_line"):
+        room = (
+            parts.get("room_line_open", "")
+            + f'<p style="{paragraph}">{html.escape(parts["room_line"])}</p>'
+            + parts.get("room_line_close", "")
+        )
     signature = html.escape(chrome["signature"].format(company=company_name()))
     signature_image = ""
     signature_banner = (
@@ -1089,7 +1155,7 @@ def _layout(
         f'<tr><td style="padding:18px 32px 0">'
         f'<p style="{paragraph}">{parts.get("greeting_html") or html.escape(parts["greeting"])}'
         "</p>"
-        f'{_paragraphs(parts["body"], paragraph)}</td></tr>'
+        f'{_paragraphs(parts["body"], paragraph)}{room}</td></tr>'
         f"{window_rows}{offer_rows}{button}"
         f'<tr><td style="padding:24px 32px 32px"><p style="margin:0;{FONT}font-size:16px;'
         f'line-height:1.6;color:{INK}">{signature.replace(chr(10), "<br>")}</p>'
@@ -1109,6 +1175,8 @@ def _text(language: str, parts: dict, unsubscribe: str) -> str:
     chrome = CHROME[language]
     lines = [parts["badge"], ""] if parts.get("badge") else []
     lines += [parts["greeting"], "", parts["body"], ""]
+    if parts.get("room_line"):
+        lines += [parts["room_line"], ""]
     if parts["offer"]:
         lines += [f"{chrome['offer_title']}: {parts['offer']}"]
     if parts["code"]:
@@ -1130,7 +1198,7 @@ def _text(language: str, parts: dict, unsubscribe: str) -> str:
 def render(
     campaign: MailingCampaign, *, language: str, recipient: MailingRecipient | None = None,
     availability: dict[str, dict] | None = None, today: date | None = None,
-    test: bool = False,
+    test: bool = False, sample_bedrooms: int | None = None,
 ) -> dict:
     """The email as the guest would get it: subject, preheader, HTML and plain text.
 
@@ -1147,6 +1215,8 @@ def render(
     else:
         wanted = language
         guest = dict(SAMPLE_GUEST)
+        if sample_bedrooms:
+            guest["bedrooms"] = sample_bedrooms
         token = "ejemplo"
     used = wanted if wanted in content else FALLBACK_LANGUAGE
     if used not in content:
@@ -1165,6 +1235,10 @@ def render(
         cta_url=(campaign.offer or {}).get("cta_url") or "",
     )
     windows = list(campaign.windows or [])
+    sizes = next(iter((availability or {}).values()), {}).get("bedrooms")
+    parts["room_line"] = _fill(
+        room_line(fields, guest_bedrooms(guest, sizes)), values, unknown
+    )
     chosen = pick_windows(windows, availability, guest)
     parts.update(
         windows=_window_rows(used, chosen, _last_property(guest)),

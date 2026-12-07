@@ -509,7 +509,7 @@ def test_escape_badge_and_family_line(client):
     }).json()
     for fields in campaign["content"].values():
         assert fields["badge"].startswith("☀️") and "100" in fields["badge"]
-        assert "3" in fields["body"].split("🏡", 1)[1]
+        assert "🏡" not in fields["body"] and "3" in fields["line_3"]
     url = f"/api/campaigns/{campaign['id']}/preview"
     page = client.get(url, params={"language": "es"}).json()
     assert "Albir se disfruta al 100 %" in page["html"] and "#FFD23F" in page["html"]
@@ -529,7 +529,7 @@ def test_escape_postcard_style(client):
     assert campaign["name"].startswith("Escapadas")
     assert {item["code"] for item in campaign["templates"]} >= {"escape", "escape_postcard"}
     for fields in campaign["content"].values():
-        assert "3" in fields["badge"] and "3" in fields["body"].split("🏡", 1)[1]
+        assert "3" in fields["badge"] and "3" in fields["line_3"] and fields["line_1"]
     url = f"/api/campaigns/{campaign['id']}/preview"
     page = client.get(url, params={"language": "es"}).json()["html"]
     assert "El invierno se lleva mejor con sol" in page
@@ -554,3 +554,68 @@ def test_escape_postcard_style(client):
     assert response.status_code == 200, response.text
     exported = zipfile.ZipFile(io.BytesIO(response.content)).read("plantilla-es.html").decode()
     assert "#B4472F" in exported and "{{ contact.FECHAS_1 }}" in exported
+
+
+def test_line_and_dates_follow_the_apartment_size(client, data, monkeypatch):
+    import csv
+    import io
+    import zipfile
+
+    from app import campaign_windows
+    from app.models import MailingRecipient
+
+    # Ana last stayed in P2, a 3-bedroom apartment; P1 has 1 bedroom.
+    monkeypatch.setattr(campaign_windows, "property_bedrooms", lambda db: {"P1": 1, "P2": 3})
+    campaign = client.post("/api/campaigns", json={
+        "template": "escape", "filters": FILTERS,
+    }).json()
+    ana = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.campaign_id == campaign["id"],
+        MailingRecipient.email == "ana@example.test",
+    ))
+    assert ana.data["bedrooms"] == 3
+    # 4-7 July: only P2 is free. 1-8 August: only P1 is free, too small for her.
+    client.patch(f"/api/campaigns/{campaign['id']}", json={
+        "windows": [{"start": "2026-07-04", "end": "2026-07-07"},
+                    {"start": "2026-08-01", "end": "2026-08-08"}],
+    })
+    url = f"/api/campaigns/{campaign['id']}/preview"
+    page = client.get(url, params={"recipient_id": ana.id}).json()
+    assert "apartamentos de 3 dormitorios te esperan" in page["html"]
+    assert "Tu rincón en Albir" not in page["html"]
+    assert [item["start"] for item in page["windows"]] == ["2026-07-04"]
+    # The sample guest shows the line of the size chosen in the editor.
+    body = {"content": campaign["content"], "offer": campaign["offer"], "language": "es"}
+    sample = client.post(url, json={**body, "sample_bedrooms": 1}).json()
+    assert "Tu rincón en Albir te espera" in sample["html"]
+    assert "3 dormitorios te esperan" not in sample["html"]
+    # A guest of an apartment without a known size gets no line and every open date.
+    monkeypatch.setattr(campaign_windows, "property_bedrooms", lambda db: {})
+    data.expire_all()
+    ana.data = {**ana.data, "bedrooms": None}
+    data.commit()
+    page = client.get(url, params={"recipient_id": ana.id}).json()
+    assert "te esperan" not in page["html"] and len(page["windows"]) == 2
+    # Brevo: each contact carries its line; the template prints it only when there is one.
+    monkeypatch.setattr(campaign_windows, "property_bedrooms", lambda db: {"P1": 1, "P2": 3})
+    client.post(f"/api/campaigns/{campaign['id']}/audience")
+    archive = zipfile.ZipFile(io.BytesIO(
+        client.get(f"/api/campaigns/{campaign['id']}/export/brevo").content
+    ))
+    rows = {row["EMAIL"]: row for row in csv.DictReader(
+        io.StringIO(archive.read("contactos.csv").decode()), delimiter=";"
+    )}
+    assert "3 dormitorios" in rows["ana@example.test"]["FRASE"]
+    assert rows["ana@example.test"]["DETALLE_1"] == "Casa P2 está libre"
+    template = archive.read("plantilla-es.html").decode()
+    assert "{% if contact.FRASE %}" in template and "{{ contact.FRASE }}" in template
+
+
+def test_group_bedrooms_reads_the_tariff_group_names():
+    from app.campaign_windows import group_bedrooms
+
+    assert group_bedrooms("Albir Confort 1 dormitorio") == 1
+    assert group_bedrooms("AVENIDA 2 dorm / Golf II -2112-") == 2
+    assert group_bedrooms("ESTRELLA 2 dormitorios") == 2
+    assert group_bedrooms("AVENIDA 3 dormitorios") == 3
+    assert group_bedrooms("Grupo SA") is None and group_bedrooms(None) is None

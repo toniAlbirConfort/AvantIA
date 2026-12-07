@@ -12,6 +12,7 @@ Garages and inactive apartments never count. Nothing here writes to Avantio.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterable
 from datetime import date, timedelta
@@ -20,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, is_parking
+from app.customers import fold
 from app.models import PropertySnapshot, ReservationSnapshot, TariffHoliday
 from app.planning import BLOCKING_STATUSES, consolidated_reservations, latest_source_batch
 
@@ -88,6 +90,38 @@ def _rentable_units(db: Session) -> dict[str, str]:
     }
 
 
+# The bedrooms are in the name of the tariff group: "AVENIDA 3 dormitorios",
+# "AVENIDA 2 dorm / Golf II -2112-".
+BEDROOMS_RE = re.compile(r"(\d+)\s*(?:dorm|habitac|bedroom)")
+
+
+def property_bedrooms(db: Session) -> dict[str, int]:
+    """Bedrooms of each apartment, read from its tariff group: id → bedrooms. Apartments
+    without a group, or a group that does not say it, are left out."""
+    from app.tariff_lab import infer_property_groups
+
+    result = {}
+    for row in infer_property_groups(db):
+        size = group_bedrooms(row["tariff_name"])
+        if size:
+            result[row["property_id"]] = size
+    return result
+
+
+def group_bedrooms(name: str | None) -> int | None:
+    match = BEDROOMS_RE.search(fold(name or ""))
+    return int(match.group(1)) if match else None
+
+
+def guest_bedrooms(guest: dict, bedrooms: dict[str, int] | None = None) -> int | None:
+    """Bedrooms of the apartment of the guest's last stay: saved with the audience, or
+    looked up when the audience was built before it was kept."""
+    if guest.get("bedrooms"):
+        return int(guest["bedrooms"])
+    own = guest.get("last_property_id") or guest.get("property_id")
+    return (bedrooms or {}).get(own) if own else None
+
+
 def _reservations(db: Session) -> list[ReservationSnapshot]:
     batch = latest_source_batch(db, "reservations")
     return [] if batch is None else list(consolidated_reservations(db, batch).values())
@@ -101,7 +135,8 @@ def _blocked(rows: Iterable[ReservationSnapshot], start: date, end: date) -> set
 
 
 def window_availability(db: Session, windows: list[dict]) -> dict[str, dict]:
-    """For each window, the apartments free for the whole stay: {id: {"free", "units"}}."""
+    """For each window, the apartments free for the whole stay: {id: {"free", "units",
+    "bedrooms"}}; "bedrooms" (id → bedrooms) is shared by every window."""
     if not windows:
         return {}
     units = _rentable_units(db)
@@ -112,9 +147,12 @@ def window_availability(db: Session, windows: list[dict]) -> dict[str, dict]:
         if row.property_id in units and row.start_date < last and row.end_date > first
     ]
     result = {}
+    bedrooms = property_bedrooms(db)
     for item in windows:
         blocked = _blocked(rows, date.fromisoformat(item["start"]), date.fromisoformat(item["end"]))
-        result[item["id"]] = {"free": set(units) - blocked, "units": len(units)}
+        result[item["id"]] = {
+            "free": set(units) - blocked, "units": len(units), "bedrooms": bedrooms,
+        }
     return result
 
 
@@ -131,9 +169,11 @@ def pick_windows(
     """The windows to show a guest, in date order, with whether their apartment is free.
 
     Their usual months come first, then windows where the apartment of their last stay
-    (the one the email recalls) is free.
-    Windows without any free apartment are never offered. Without availability data
-    (a preview outside the database) every window counts as open.
+    (the one the email recalls) is free, then those with an apartment of its size free.
+    When that size is known, only windows with one of those apartments free are offered:
+    a family that filled a 3-bedroom apartment is not offered dates with only 1-bedroom
+    ones left. Windows without any free apartment are never offered. Without availability
+    data (a preview outside the database) every window counts as open.
     """
     months = set(guest.get("months") or [])
     if not months and guest.get("last_stay_start"):
@@ -145,9 +185,17 @@ def pick_windows(
         if availability is not None and (info is None or not info["free"]):
             continue
         own_free = bool(info and own and own in info["free"])
+        sizes = (info or {}).get("bedrooms") or {}
+        size = guest_bedrooms(guest, sizes)
+        type_free = own_free or bool(
+            size and any(sizes.get(unit) == size for unit in (info or {}).get("free", ()))
+        )
+        if info is not None and size and not type_free:
+            continue
         month_match = bool(months & _window_months(window))
-        ranked.append(((not month_match, not own_free, window["start"]), {
+        ranked.append(((not month_match, not own_free, not type_free, window["start"]), {
             **window, "own_free": own_free, "month_match": month_match,
+            "type_free": type_free, "bedrooms": size if type_free else None,
         }))
     ranked.sort(key=lambda item: item[0])
     chosen = [item for _, item in ranked[:limit]]

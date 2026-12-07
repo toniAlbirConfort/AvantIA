@@ -21,6 +21,9 @@ const FIELDS: { key: keyof CampaignContentFields; label: string; hint?: string; 
   { key: 'badge', label: 'Etiqueta (opcional)', hint: 'Una frase corta en una etiqueta amarilla encima del titular. Vacía, no aparece.' },
   { key: 'headline', label: 'Titular' },
   { key: 'body', label: 'Mensaje', hint: 'El saludo con el nombre se añade solo. Separa los párrafos con una línea en blanco.', multiline: true },
+  { key: 'line_1', label: 'Frase si estuvo en 1 dormitorio', hint: 'Cada cliente recibe, debajo del mensaje, solo la frase del tamaño del apartamento de su última estancia. Vacía, no aparece.' },
+  { key: 'line_2', label: 'Frase si estuvo en 2 dormitorios' },
+  { key: 'line_3', label: 'Frase si estuvo en 3 dormitorios' },
   { key: 'offer', label: 'Oferta destacada (opcional)', hint: 'Déjala vacía en una campaña solo de disponibilidad. Si la rellenas, aparece en un recuadro con el código y la fecha límite.' },
   { key: 'cta_label', label: 'Texto del botón' },
 ]
@@ -181,6 +184,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [target, setTarget] = useState<PreviewTarget>({ kind: 'sample', language: 'es' })
+  const [sampleBedrooms, setSampleBedrooms] = useState(3)
   const [preview, setPreview] = useState<CampaignPreview | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
@@ -209,13 +213,13 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   useEffect(() => {
     if (!campaign) return
     const timer = window.setTimeout(() => {
-      const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id } : { template, content, offer, windows, language: target.language }
+      const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms }
       api<CampaignPreview>(`/api/campaigns/${id}/preview`, { method: 'POST', body: JSON.stringify(body) })
         .then(result => { setPreview(result); setPreviewError('') })
         .catch(err => setPreviewError((err as Error).message))
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [campaign, id, template, content, offer, windows, target])
+  }, [campaign, id, template, content, offer, windows, target, sampleBedrooms])
 
   // The proposed text of a language, from the texts chosen now (saved or not).
   function proposed(code: CampaignLanguage) {
@@ -312,7 +316,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
 
   async function sendTest() {
     setTesting(true); setTestResult(null)
-    const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, to: testTo.trim() }
+    const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms, to: testTo.trim() }
     try {
       const result = await api<{ to: string; subject: string }>(`/api/campaigns/${id}/test-send`, { method: 'POST', body: JSON.stringify(body) })
       setTestResult({ ok: true, message: `Prueba enviada a ${result.to}: «${result.subject}».` })
@@ -450,6 +454,13 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
                   {campaign.languages.filter(item => content[item.code]).map(item => <option key={item.code} value={`s${item.code}`}>Cliente de ejemplo · {item.label}</option>)}
                 </Select>
               </label>
+              {target.kind === 'sample' && (
+                <label className="grid gap-1 text-xs font-medium">Estuvo en
+                  <Select value={String(sampleBedrooms)} onChange={event => setSampleBedrooms(Number(event.target.value))}>
+                    {[1, 2, 3].map(n => <option key={n} value={n}>{n} {n === 1 ? 'dormitorio' : 'dormitorios'}</option>)}
+                  </Select>
+                </label>
+              )}
               <div className="flex rounded-md border border-border bg-background p-1" role="group" aria-label="Tamaño de la vista previa">
                 <Button type="button" size="sm" variant={device === 'desktop' && !plainText ? 'secondary' : 'ghost'} aria-pressed={device === 'desktop' && !plainText} onClick={() => { setDevice('desktop'); setPlainText(false) }}><Monitor size={15} aria-hidden="true" /> Escritorio</Button>
                 <Button type="button" size="sm" variant={device === 'mobile' && !plainText ? 'secondary' : 'ghost'} aria-pressed={device === 'mobile' && !plainText} onClick={() => { setDevice('mobile'); setPlainText(false) }}><Smartphone size={15} aria-hidden="true" /> Móvil</Button>

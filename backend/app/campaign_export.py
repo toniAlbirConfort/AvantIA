@@ -26,7 +26,12 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.campaign_windows import WINDOWS_PER_GUEST, pick_windows, window_availability
+from app.campaign_windows import (
+    WINDOWS_PER_GUEST,
+    guest_bedrooms,
+    pick_windows,
+    window_availability,
+)
 from app.campaigns import (
     CHROME,
     CONTENT_FIELDS,
@@ -41,6 +46,7 @@ from app.campaigns import (
     _values,
     _window_rows,
     public_base,
+    room_line,
     sender,
     template_style,
 )
@@ -52,7 +58,7 @@ WINDOW_COLUMNS = tuple(
 )
 COLUMNS = (
     "EMAIL", "NOMBRE", "IDIOMA", "ALOJAMIENTO", "ULTIMA_ESTANCIA", "ESTANCIAS",
-    "MES_HABITUAL", *WINDOW_COLUMNS,
+    "MES_HABITUAL", "FRASE", *WINDOW_COLUMNS,
 )
 # Personal values of the message variables, as Brevo merge tags.
 TAGS = {
@@ -78,6 +84,10 @@ def contact_row(
     guest = {"first_name": recipient.first_name, **(recipient.data or {})}
     values = _values(campaign, language, guest)
     chosen = pick_windows(list(campaign.windows or []), availability, guest)
+    sizes = next(iter((availability or {}).values()), {}).get("bedrooms")
+    fields = (campaign.content or {}).get(language, {})
+    # The line for the size of their apartment, already written: the template prints it.
+    line = _fill(room_line(fields, guest_bedrooms(guest, sizes)), values, set())
     rows = _window_rows(language, chosen, _last_property(guest))
     row = {
         "EMAIL": recipient.email or "",
@@ -87,6 +97,7 @@ def contact_row(
         "ULTIMA_ESTANCIA": values["ultima_estancia"],
         "ESTANCIAS": values["estancias"],
         "MES_HABITUAL": values["mes_habitual"],
+        "FRASE": line,
     }
     for n in range(1, WINDOWS_PER_GUEST + 1):
         item = rows[n - 1] if n <= len(rows) else None
@@ -127,6 +138,9 @@ def template(campaign: MailingCampaign, language: str, *, today: date | None = N
             }
             for n in range(1, WINDOWS_PER_GUEST + 1)
         ] if campaign.windows else [],
+        room_line="{{ contact.FRASE }}",
+        room_line_open="{% if contact.FRASE %}",
+        room_line_close="{% endif %}",
         windows_open="{% if contact.FECHAS_1 %}",
         windows_close="{% endif %}",
         windows_note=WINDOW_TEXT[language]["note"].format(
