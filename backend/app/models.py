@@ -687,6 +687,11 @@ class MailingCampaign(Base):
     audience_built_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # Sending (app.campaign_send): ``status`` goes draft -> sending <-> paused -> sent.
+    send_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    send_started_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    send_error: Mapped[str | None] = mapped_column(String(300))
 
 
 class MailingRecipient(Base):
@@ -714,6 +719,13 @@ class MailingRecipient(Base):
     status: Mapped[str] = mapped_column(String(20), default="included")
     exclusion_reason: Mapped[str | None] = mapped_column(String(30))
     token: Mapped[str] = mapped_column(String(64), unique=True)
+    # Delivery of this guest's email: None (not yet), ``sending`` (handed to Brevo, answer
+    # not recorded: never sent again), ``sent``, ``failed`` or ``skipped`` (suppressed
+    # meanwhile). ``message_id`` is Brevo's, which its webhook events carry.
+    send_status: Mapped[str | None] = mapped_column(String(20), index=True)
+    message_id: Mapped[str | None] = mapped_column(String(200), index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    send_error: Mapped[str | None] = mapped_column(String(300))
 
 
 class MailingEvent(Base):
@@ -736,6 +748,9 @@ class MailingEvent(Base):
     reason: Mapped[str | None] = mapped_column(String(300))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    message_id: Mapped[str | None] = mapped_column(String(200))
+    # Event of a test email sent to the team: kept apart from the campaign's results.
+    test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class MailingSuppression(Base):

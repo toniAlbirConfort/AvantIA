@@ -452,51 +452,6 @@ def test_escape_template_and_window_labels(client):
     }).status_code == 422
 
 
-def test_brevo_export(client, data):
-    import csv
-    import io
-    import zipfile
-
-    from app.models import AuditEvent
-
-    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
-    url = f"/api/campaigns/{campaign['id']}/export/brevo"
-    assert client.get(url).status_code == 400  # No dates on offer yet.
-    client.patch(f"/api/campaigns/{campaign['id']}", json={
-        "windows": [{"start": "2026-07-04", "end": "2026-07-07"},
-                    {"start": "2026-08-01", "end": "2026-08-08"}],
-    })
-    response = client.get(url)
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/zip"
-    assert "brevo-recuperacion-2026.zip" in response.headers["content-disposition"]
-    archive = zipfile.ZipFile(io.BytesIO(response.content))
-    names = set(archive.namelist())
-    assert {"contactos.csv", "LEEME.txt", "plantilla-es.html", "plantilla-en.html"} <= names
-    rows = list(csv.DictReader(
-        io.StringIO(archive.read("contactos.csv").decode()), delimiter=";"
-    ))
-    by_email = {row["EMAIL"]: row for row in rows}
-    assert "ana@example.test" in by_email and "x1@guest.booking.com" not in by_email
-    ana = by_email["ana@example.test"]
-    assert ana["NOMBRE"] == "Ana" and ana["IDIOMA"] == "es"
-    assert ana["ALOJAMIENTO"] == "Casa P2" and ana["ULTIMA_ESTANCIA"] == "agosto de 2025"
-    assert ana["FECHAS_1"] == "Del 4 al 7 de julio de 2026" and ana["NOCHES_1"] == "3 noches"
-    assert by_email["jan@example.test"]["IDIOMA"] == "nl"
-    assert by_email["ola@example.test"]["IDIOMA"] == "en"  # Swedish: English version.
-    assert by_email["jan@example.test"]["FECHAS_3"] == ""
-    page = archive.read("plantilla-es.html").decode()
-    assert "{{ contact.NOMBRE }}" in page and "{% if contact.NOMBRE %}" in page
-    assert "{{ contact.FECHAS_1 }}" in page and "{% if contact.FECHAS_2 %}" in page
-    assert 'href="{{ unsubscribe }}"' in page
-    assert "data:image" not in page
-    assert "/api/public/campaigns/assets/header.jpg" in page
-    readme = archive.read("LEEME.txt").decode()
-    assert f"Destinatarios: {len(rows)}" in readme and "Asunto: Albir te espera" in readme
-    event = data.scalar(select(AuditEvent).where(AuditEvent.action == "campaign.exported"))
-    assert event.detail["recipients"] == len(rows) and event.detail["languages"]["es"] >= 1
-
-
 def test_public_campaign_assets(client):
     client.headers.pop("Authorization")
     assert client.get("/api/public/campaigns/assets/header.jpg").status_code == 200
@@ -543,24 +498,9 @@ def test_escape_postcard_style(client):
     assert "#B4472F" in client.post(
         preview, json={**body, "template": "escape_postcard"}
     ).json()["html"]
-    # The Brevo template keeps the postcard look.
-    client.patch(f"/api/campaigns/{campaign['id']}", json={
-        "windows": [{"start": "2026-07-04", "end": "2026-07-07"}],
-    })
-    import io
-    import zipfile
-
-    response = client.get(f"/api/campaigns/{campaign['id']}/export/brevo")
-    assert response.status_code == 200, response.text
-    exported = zipfile.ZipFile(io.BytesIO(response.content)).read("plantilla-es.html").decode()
-    assert "#B4472F" in exported and "{{ contact.FECHAS_1 }}" in exported
 
 
 def test_line_and_dates_follow_the_apartment_size(client, data, monkeypatch):
-    import csv
-    import io
-    import zipfile
-
     from app import campaign_windows
     from app.models import MailingRecipient
 
@@ -596,19 +536,6 @@ def test_line_and_dates_follow_the_apartment_size(client, data, monkeypatch):
     data.commit()
     page = client.get(url, params={"recipient_id": ana.id}).json()
     assert "te esperan" not in page["html"] and len(page["windows"]) == 2
-    # Brevo: each contact carries its line; the template prints it only when there is one.
-    monkeypatch.setattr(campaign_windows, "property_bedrooms", lambda db: {"P1": 1, "P2": 3})
-    client.post(f"/api/campaigns/{campaign['id']}/audience")
-    archive = zipfile.ZipFile(io.BytesIO(
-        client.get(f"/api/campaigns/{campaign['id']}/export/brevo").content
-    ))
-    rows = {row["EMAIL"]: row for row in csv.DictReader(
-        io.StringIO(archive.read("contactos.csv").decode()), delimiter=";"
-    )}
-    assert "3 dormitorios" in rows["ana@example.test"]["FRASE"]
-    assert rows["ana@example.test"]["DETALLE_1"] == "Casa P2 está libre"
-    template = archive.read("plantilla-es.html").decode()
-    assert "{% if contact.FRASE %}" in template and "{{ contact.FRASE }}" in template
 
 
 def test_group_bedrooms_reads_the_tariff_group_names():
@@ -694,3 +621,251 @@ def test_campaign_public_url_wins_over_the_office_address(monkeypatch):
     monkeypatch.setattr(settings, "campaign_public_url", "https://holidays.example.test/")
     assert unsubscribe_url("t") == "https://holidays.example.test/api/public/campaigns/unsubscribe/t"
     assert public_asset_url("header.jpg").startswith("https://holidays.example.test/api/public/")
+
+
+def _ready_to_send(client, data, monkeypatch):
+    """A campaign with dates, sending switched on and Brevo replaced by a recorder."""
+    from app import campaign_send
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "campaign_sending_enabled", True)
+    monkeypatch.setattr(settings, "brevo_api_key", "brevo-key")
+    monkeypatch.setattr(settings, "smtp_from", "reservas@albirconfort.es")
+    monkeypatch.setattr(settings, "campaign_public_url", "https://holidays.example.test")
+    sent = []
+
+    def fake_send(**kwargs):
+        sent.append(kwargs)
+        return f"<msg-{len(sent)}@brevo>"
+
+    monkeypatch.setattr(campaign_send, "send_email", fake_send)
+    data.scalar(select(User).where(User.username == "operator")).role = "admin"
+    data.commit()
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    client.patch(f"/api/campaigns/{campaign['id']}", json={
+        "windows": [{"start": "2026-07-04", "end": "2026-07-07"}],
+    })
+    return campaign, sent
+
+
+def test_campaign_is_sent_from_avantia_through_brevo(client, data, monkeypatch):
+    from app import campaign_send
+    from app.models import AuditEvent, Job
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    detail = client.get(url).json()["send"]
+    assert detail["enabled"] and detail["sent"] == 0
+    included = detail["pending"]
+    assert included == client.get(url).json()["audience"]["included"]
+    # The count the operator confirmed must match.
+    wrong = client.post(f"{url}/send", json={"expected": included + 1})
+    assert wrong.status_code == 400 and "ha cambiado" in wrong.json()["detail"]
+    assert not sent
+    # Jan unsubscribes before his email goes: he is skipped.
+    jan = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.campaign_id == campaign["id"],
+        MailingRecipient.email == "jan@example.test",
+    ))
+    started = client.post(f"{url}/send", json={"expected": included})
+    assert started.status_code == 200, started.text
+    assert started.json()["status"] == "sending"
+    data.add(MailingSuppression(email="jan@example.test", reason="unsubscribe"))
+    data.commit()
+    # Nothing can change once sending started.
+    assert client.patch(url, json={"name": "Otra"}).status_code == 409
+    assert client.post(f"{url}/audience").status_code == 409
+    assert client.delete(url).status_code == 409
+    assert data.scalar(select(func.count()).select_from(Job).where(
+        Job.kind == "campaign_send")) == 1
+
+    campaign_send.run_batch(data, campaign["id"])
+    data.expire_all()
+    assert len(sent) == included - 1
+    ana = next(item for item in sent if item["to"] == "ana@example.test")
+    assert ana["tags"] == ["avantia", f"avantia-{campaign['id']}"]
+    assert "Hola, Ana:" in ana["html"] and "data:image" not in ana["html"]
+    assert "https://holidays.example.test/api/public/campaigns/assets/header.jpg" in ana["html"]
+    assert ana["unsubscribe_url"].startswith("https://holidays.example.test/api/public/")
+    assert ana["sender_email"] == "reservas@albirconfort.es"
+    assert data.get(MailingRecipient, jan.id).send_status == "skipped"
+    row = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.campaign_id == campaign["id"],
+        MailingRecipient.email == "ana@example.test",
+    ))
+    assert row.send_status == "sent" and row.message_id.startswith("<msg-") and row.sent_at
+    detail = client.get(url).json()
+    assert detail["status"] == "sent" and detail["send"]["sent"] == included - 1
+    assert detail["send"]["skipped"] == 1 and detail["send"]["pending"] == 0
+    # Running the batch again sends nobody twice.
+    campaign_send.run_batch(data, campaign["id"])
+    assert len(sent) == included - 1
+    assert data.scalar(select(AuditEvent).where(AuditEvent.action == "campaign.send_started"))
+
+
+def test_sending_is_off_until_enabled_and_needs_an_admin(client, data, monkeypatch):
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}/send"
+    included = client.get(f"/api/campaigns/{campaign['id']}").json()["send"]["pending"]
+    monkeypatch.setattr(get_settings(), "campaign_sending_enabled", False)
+    refused = client.post(url, json={"expected": included})
+    assert refused.status_code == 400 and "desactivado" in refused.json()["detail"]
+    monkeypatch.setattr(get_settings(), "campaign_sending_enabled", True)
+    data.scalar(select(User).where(User.username == "operator")).role = "operator"
+    data.commit()
+    assert client.post(url, json={"expected": included}).status_code == 403
+    assert not sent
+
+
+def test_brevo_failure_pauses_the_send_and_resume_continues(client, data, monkeypatch):
+    from app import campaign_send
+    from app.brevo_mail import BrevoMailError
+    from app.models import Notification
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    included = client.get(url).json()["send"]["pending"]
+    calls = []
+
+    def flaky(**kwargs):
+        calls.append(kwargs["to"])
+        if kwargs["to"] == "jan@example.test":
+            raise BrevoMailError("Dirección rechazada", permanent=True)
+        if len(calls) == 3:
+            raise BrevoMailError("Brevo rechazó el envío (401)")
+        return f"<m{len(calls)}>"
+
+    monkeypatch.setattr(campaign_send, "send_email", flaky)
+    client.post(f"{url}/send", json={"expected": included})
+    campaign_send.run_batch(data, campaign["id"])
+    data.expire_all()
+    detail = client.get(url).json()
+    assert detail["status"] == "paused" and "401" in detail["send"]["error"]
+    notice = data.scalar(select(Notification).where(Notification.kind == "campaign.send_paused"))
+    assert notice is not None and notice.link == f"/campaigns/{campaign['id']}"
+    # The email Brevo refused for everybody goes again; the bad address does not.
+    assert detail["send"]["sent"] == 1 and detail["send"]["failed"] == 1
+    monkeypatch.setattr(campaign_send, "send_email", lambda **kwargs: "<ok>")
+    pending = detail["send"]["pending"]
+    resumed = client.post(f"{url}/send", json={"expected": pending})
+    assert resumed.status_code == 200, resumed.text
+    data.refresh(notice)
+    assert notice.resolved_at is not None
+    campaign_send.run_batch(data, campaign["id"])
+    detail = client.get(url).json()
+    assert detail["status"] == "sent" and detail["send"]["sent"] == 1 + pending
+
+
+def test_pause_stops_the_send(client, data, monkeypatch):
+    from app import campaign_send
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    included = client.get(url).json()["send"]["pending"]
+    client.post(f"{url}/send", json={"expected": included})
+    assert client.post(f"{url}/pause").json()["status"] == "paused"
+    campaign_send.run_batch(data, campaign["id"])
+    assert not sent
+    assert client.post(f"{url}/pause").status_code == 400
+
+
+def test_test_send_goes_through_brevo_when_configured(client, data, monkeypatch):
+    from app import campaigns_api
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "brevo_api_key", "brevo-key")
+    monkeypatch.setattr(settings, "smtp_from", "reservas@albirconfort.es")
+    sent = []
+    monkeypatch.setattr(campaigns_api, "send_email", lambda **kw: sent.append(kw) or "<t>")
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    payload = {"content": campaign["content"], "offer": campaign["offer"],
+               "windows": [{"start": "2026-08-01", "end": "2026-08-08"}], "language": "es"}
+    url = f"/api/campaigns/{campaign['id']}/test-send"
+    assert client.post(url, json={**payload, "to": "ana@example.test"}).status_code == 400
+    response = client.post(url, json={**payload, "to": "toni@albirconfort.es"})
+    assert response.status_code == 200 and response.json()["via"] == "brevo"
+    assert sent[0]["to"] == "toni@albirconfort.es"
+    assert sent[0]["subject"].startswith("[PRUEBA] ")
+    assert sent[0]["tags"] == ["avantia", f"avantia-{campaign['id']}", "avantia-test"]
+    assert "data:image" not in sent[0]["html"]
+    assert sent[0]["unsubscribe_url"].endswith("/unsubscribe/ejemplo")  # Nobody's link.
+
+
+def test_transactional_webhook_matches_by_message_id(client, data, monkeypatch):
+    from app.models import MailingEvent
+
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    jan = data.scalar(select(MailingRecipient).where(
+        MailingRecipient.campaign_id == campaign["id"],
+        MailingRecipient.email == "jan@example.test",
+    ))
+    jan.message_id = "<abc@smtp-relay.mailin.fr>"
+    data.commit()
+    monkeypatch.setattr(get_settings(), "brevo_webhook_token", "tok")
+    operator = client.headers["Authorization"]
+    client.headers["Authorization"] = "Bearer tok"
+    tags = ["avantia", f"avantia-{campaign['id']}"]
+    base = {"email": "jan@example.test", "message-id": "<abc@smtp-relay.mailin.fr>",
+            "tags": tags, "ts_epoch": 1796650000123}
+    batch = [
+        {**base, "event": "delivered"},
+        {**base, "event": "unique_opened"},
+        {**base, "event": "request"},  # Sent: AvantIA already knows.
+        {**base, "event": "blocked", "email": "ola@example.test", "message-id": "<x>"},
+        # A test email to the team: stored apart, suppresses nobody.
+        {**base, "event": "spam", "email": "toni@albirconfort.es", "message-id": "<t>",
+         "tags": [*tags, "avantia-test"]},
+        # Dania's email.
+        {**base, "event": "delivered", "tags": ["dania", "recovery-mailing"]},
+    ]
+    result = client.post("/webhooks/brevo", json=batch).json()
+    client.headers["Authorization"] = operator
+    assert result == {"status": "ok", "stored": 4, "ignored": 2}
+    events = data.scalars(select(MailingEvent).order_by(MailingEvent.id)).all()
+    assert events[0].recipient_id == jan.id and events[0].message_id == jan.message_id
+    assert events[1].event == "opened"
+    assert events[3].test and events[3].recipient_id is None
+    suppressed = set(data.scalars(select(MailingSuppression.email)))
+    assert suppressed == {"ola@example.test"}
+    stats = client.get(f"/api/campaigns/{campaign['id']}").json()["brevo"]
+    assert stats["counts"]["delivered"] == 1 and stats["counts"]["blocked"] == 1
+    assert stats["counts"]["spam"] == 0 and stats["test_events"] == {"spam": 1}
+
+
+def test_brevo_mail_payload_and_errors(monkeypatch):
+    import httpx
+
+    from app import brevo_mail
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "brevo_api_key", "")
+    kwargs = dict(to="a@example.test", subject="S", html="<p>h</p>", text="h",
+                  sender_email="reservas@albirconfort.es", sender_name="Albir",
+                  reply_to="info@albirconfort.es", tags=["avantia", "avantia-1"],
+                  unsubscribe_url="https://h.test/u/t")
+    with pytest.raises(brevo_mail.BrevoMailError, match="BREVO_API_KEY"):
+        brevo_mail.send_email(**kwargs)
+    monkeypatch.setattr(settings, "brevo_api_key", "secret-key")
+    calls = []
+
+    def answer(status, body):
+        def post(url, headers, json, timeout):
+            calls.append((url, headers, json))
+            return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+        return post
+
+    monkeypatch.setattr(httpx, "post", answer(201, {"messageId": "<m1>"}))
+    assert brevo_mail.send_email(**kwargs) == "<m1>"
+    url, headers, payload = calls[-1]
+    assert url == "https://api.brevo.com/v3/smtp/email" and headers["api-key"] == "secret-key"
+    assert payload["to"] == [{"email": "a@example.test"}] and payload["tags"] == kwargs["tags"]
+    assert payload["replyTo"]["email"] == "info@albirconfort.es"
+    assert payload["headers"]["List-Unsubscribe"] == "<https://h.test/u/t>"
+    monkeypatch.setattr(httpx, "post", answer(400, {"message": "invalid email"}))
+    with pytest.raises(brevo_mail.BrevoMailError) as bad:
+        brevo_mail.send_email(**kwargs)
+    assert bad.value.permanent and "invalid email" in str(bad.value)
+    monkeypatch.setattr(httpx, "post", answer(401, {"message": "Key not found"}))
+    with pytest.raises(brevo_mail.BrevoMailError) as key:
+        brevo_mail.send_email(**kwargs)
+    assert not key.value.permanent and "secret-key" not in str(key.value)
