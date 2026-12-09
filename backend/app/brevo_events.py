@@ -1,11 +1,14 @@
-"""Campaign events that Brevo sends to AvantIA's webhook.
+"""Events Brevo reports about the campaign emails AvantIA sends (app.campaign_send).
 
-Marketing webhooks belong to the whole Brevo account, so events of campaigns AvantIA did
-not prepare (Dania's, for instance) arrive too. A campaign is AvantIA's when its Brevo tag
-is ``avantia-<id>``; every other event is acknowledged and ignored. Each event is stored
-once, even if Brevo delivers it again. Unsubscribes, spam complaints and hard bounces put
+Brevo webhooks belong to the whole Brevo account, so events of emails AvantIA did not send
+(Dania's, for instance) arrive too. An email is AvantIA's when one of its tags is
+``avantia-<id>``; every other event is acknowledged and ignored. The transactional
+webhook sends the email's tags as a list and Brevo's message id, which identifies the
+guest; the marketing one, a single tag. Each event is stored once, even if Brevo delivers
+it again. Unsubscribes, spam complaints, hard bounces, blocked and invalid addresses put
 the address on the suppression list, so it never gets another campaign; a spam complaint
 also raises a notification, because it hurts the reputation of the sending domain.
+Events of test emails (tag ``avantia-test``) are stored apart and change nothing.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.brevo_mail import TEST_TAG
 from app.models import MailingCampaign, MailingEvent, MailingRecipient, MailingSuppression
 from app.notifications import record_event
 
@@ -28,17 +32,29 @@ EVENTS = {
     "hardbounce": "hard_bounce", "softbounce": "soft_bounce",
     "unsubscribe": "unsubscribed", "unsubscribed": "unsubscribed",
     "spam": "spam", "complaint": "spam",
+    "blocked": "blocked", "invalid": "invalid", "invalidemail": "invalid",
+    "deferred": "deferred", "error": "error",
 }
 # Events that keep the address out of every later campaign: suppression reason.
-SUPPRESSING = {"unsubscribed": "unsubscribe", "spam": "spam", "hard_bounce": "hard_bounce"}
+SUPPRESSING = {
+    "unsubscribed": "unsubscribe", "spam": "spam", "hard_bounce": "hard_bounce",
+    "blocked": "blocked", "invalid": "invalid",
+}
 # Each recipient's outcome is the strongest event they had, in this order.
-OUTCOMES = ("spam", "unsubscribed", "hard_bounce", "click", "opened", "delivered",
-            "soft_bounce")
+OUTCOMES = ("spam", "unsubscribed", "hard_bounce", "blocked", "invalid", "click", "opened",
+            "delivered", "soft_bounce", "deferred", "error")
 
 
 def campaign_from_tag(tag: object) -> int | None:
     match = TAG_RE.search(str(tag or ""))
     return int(match.group(1)) if match else None
+
+
+def _tags(item: dict) -> str:
+    """Every tag of the event as one text: ``tags`` (a list) and ``tag``."""
+    tags = item.get("tags")
+    listed = " ".join(str(tag) for tag in tags) if isinstance(tags, list) else str(tags or "")
+    return f"{listed} {item.get('tag') or ''}"
 
 
 def _when(item: dict) -> datetime:
@@ -66,7 +82,10 @@ def ingest(db: Session, payload: object) -> dict[str, int]:
             ignored += 1
             continue
         event = EVENTS.get(re.sub(r"[^a-z]", "", str(item.get("event") or "").lower()))
-        campaign_id = campaign_from_tag(item.get("tag"))
+        tags = _tags(item)
+        campaign_id = campaign_from_tag(tags)
+        test = TEST_TAG in tags.lower()
+        message_id = _text(item.get("message-id") or item.get("messageId"), 200)
         email = str(item.get("email") or "").strip().lower()
         campaign = db.get(MailingCampaign, campaign_id) if campaign_id else None
         if event is None or campaign is None or not email:
@@ -75,25 +94,36 @@ def ingest(db: Session, payload: object) -> dict[str, int]:
         occurred = _when(item)
         url = _text(item.get("URL") or item.get("link"), 500)
         key = hashlib.sha256(
-            f"{campaign.id}|{item.get('camp_id')}|{email}|{event}|{occurred.isoformat()}|{url}"
+            f"{campaign.id}|{item.get('camp_id')}|{message_id}|{email}|{event}|"
+            f"{occurred.isoformat()}|{url}"
             .encode()
         ).hexdigest()
         if db.scalar(select(MailingEvent.id).where(MailingEvent.dedupe_key == key)):
             ignored += 1
             continue
-        recipient = db.scalar(select(MailingRecipient).where(
-            MailingRecipient.campaign_id == campaign.id,
-            func.lower(MailingRecipient.email) == email,
-        ))
+        recipient = None
+        if not test and message_id:
+            recipient = db.scalar(select(MailingRecipient).where(
+                MailingRecipient.campaign_id == campaign.id,
+                MailingRecipient.message_id == message_id,
+            ))
+        if not test and recipient is None:
+            recipient = db.scalar(select(MailingRecipient).where(
+                MailingRecipient.campaign_id == campaign.id,
+                func.lower(MailingRecipient.email) == email,
+            ))
         camp_id = item.get("camp_id")
         db.add(MailingEvent(
             dedupe_key=key, campaign_id=campaign.id,
             recipient_id=recipient.id if recipient else None,
             brevo_campaign_id=camp_id if isinstance(camp_id, int) else None,
             email=email, event=event, url=url, reason=_text(item.get("reason"), 300),
-            occurred_at=occurred,
+            occurred_at=occurred, message_id=message_id, test=test,
         ))
         stored += 1
+        if test:
+            db.flush()
+            continue
         if event in SUPPRESSING and db.scalar(
             select(MailingSuppression.id).where(func.lower(MailingSuppression.email) == email)
         ) is None:
@@ -121,7 +151,7 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
     """People per outcome (each counted once per event type) and the last event."""
     rows = db.execute(
         select(MailingEvent.event, func.count(func.distinct(MailingEvent.email)))
-        .where(MailingEvent.campaign_id == campaign_id)
+        .where(MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(False))
         .group_by(MailingEvent.event)
     ).all()
     counts = {event: 0 for event in OUTCOMES}
@@ -129,7 +159,13 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
     last = db.scalar(
         select(func.max(MailingEvent.occurred_at)).where(MailingEvent.campaign_id == campaign_id)
     )
-    return {"counts": counts, "last_event_at": last, "tag": f"avantia-{campaign_id}"}
+    tests = dict(db.execute(
+        select(MailingEvent.event, func.count())
+        .where(MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(True))
+        .group_by(MailingEvent.event)
+    ).all())
+    return {"counts": counts, "last_event_at": last, "tag": f"avantia-{campaign_id}",
+            "test_events": tests}
 
 
 def recipient_outcomes(db: Session, recipient_ids: list[int]) -> dict[int, str]:

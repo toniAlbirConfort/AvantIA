@@ -43,6 +43,21 @@ class Settings(BaseSettings):
     github_deploy_webhook_secret: str = ""
     # Token Brevo sends with each campaign event (Authorization: Bearer). Empty: disabled.
     brevo_webhook_token: str = ""
+    # Campaign emails leave AvantIA through Brevo's transactional API (app.brevo_mail):
+    # Brevo only delivers and measures them. The key is only needed to send.
+    brevo_api_key: str = ""
+    brevo_api_url: str = "https://api.brevo.com/v3/smtp/email"
+    brevo_timeout_seconds: float = 20
+    # Sending a campaign to customers stays off until this is true; test sends to internal
+    # addresses work without it.
+    campaign_sending_enabled: bool = False
+    # Emails per minute while a campaign is sent (the worker sends them in batches).
+    campaign_send_per_minute: int = 60
+    # Sender of the campaigns; empty: SMTP_FROM / SMTP_FROM_NAME. Replies go to
+    # CAMPAIGN_REPLY_TO, or to the sender.
+    campaign_from: str = ""
+    campaign_from_name: str = ""
+    campaign_reply_to: str = ""
     deploy_signal_path: str = "/run/avantia-deploy/request.json"
     imap_host: str = ""
     imap_port: int = 993

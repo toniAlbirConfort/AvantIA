@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.auto_reply import run as run_auto_reply
 from app.availability import env_csv_mapping, import_csv
+from app.campaign_send import run_batch as send_campaign_batch
 from app.config import get_settings
 from app.db import SessionLocal
 from app.delivery import send_approved
@@ -64,6 +65,8 @@ async def run_job() -> bool:
                 run_registration_check(db)
             elif job.kind == "holiday_sync":
                 sync_official_holidays(db)
+            elif job.kind == "campaign_send":
+                send_campaign_batch(db, int(job.payload["campaign_id"]))
             else:
                 raise ValueError("Unknown job kind")
             job.status = "done"

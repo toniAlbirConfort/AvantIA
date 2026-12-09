@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CalendarPlus, Download, ExternalLink, Eye, Mail, Monitor, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
-import { api, apiDownload } from './api'
-import type { CampaignBrevoStats, CampaignOutcome, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
+import { ArrowLeft, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
+import { api } from './api'
+import type { CampaignBrevoStats, CampaignOutcome, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -89,19 +89,35 @@ export function filtersText(filters: CampaignDetail['filters']) {
 const OUTCOME_LABELS: Record<CampaignOutcome, string> = {
   delivered: 'Entregado', opened: 'Abierto', click: 'Hizo clic', soft_bounce: 'Rebote temporal',
   hard_bounce: 'Rebote', unsubscribed: 'Se dio de baja', spam: 'Marcó como spam',
+  blocked: 'Bloqueado por Brevo', invalid: 'Email no válido', deferred: 'Aplazado', error: 'Error de Brevo',
 }
+const DANGER = 'bg-destructive/15 text-destructive'
+const QUIET = 'bg-muted text-muted-foreground'
 const OUTCOME_TONES: Record<CampaignOutcome, string> = {
-  delivered: 'bg-muted text-muted-foreground', opened: 'bg-muted text-foreground', click: 'bg-success-bg text-success-ink',
-  soft_bounce: 'bg-muted text-muted-foreground', hard_bounce: 'bg-destructive/15 text-destructive',
-  unsubscribed: 'bg-muted text-muted-foreground', spam: 'bg-destructive/15 text-destructive',
+  delivered: QUIET, opened: 'bg-muted text-foreground', click: 'bg-success-bg text-success-ink',
+  soft_bounce: QUIET, hard_bounce: DANGER, unsubscribed: QUIET, spam: DANGER,
+  blocked: DANGER, invalid: DANGER, deferred: QUIET, error: DANGER,
+}
+const SEND_LABELS: Record<CampaignSendStatus, string> = {
+  sending: 'Sin confirmar', sent: 'Enviado', failed: 'No se envió', skipped: 'Omitido: baja',
+}
+const SEND_TONES: Record<CampaignSendStatus, string> = { sending: QUIET, sent: QUIET, failed: DANGER, skipped: QUIET }
+const STATUS_LABELS: Record<string, string> = { draft: 'Borrador', sending: 'Enviando', paused: 'Pausada', sent: 'Enviada' }
+const STATUS_TONES: Record<string, string> = { draft: QUIET, sending: 'bg-info-bg text-info-ink', paused: 'bg-warning-bg text-warning-ink', sent: 'bg-success-bg text-success-ink' }
+
+function StatusBadge({ status }: { status: string }) {
+  return <Badge className={STATUS_TONES[status] || QUIET}>{STATUS_LABELS[status] || status}</Badge>
 }
 
-// What Brevo reported back through the webhook, once the campaign is sent from there.
+// What Brevo reported back through the webhook about the emails AvantIA sent.
 function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
   const { counts } = stats
-  if (!stats.last_event_at) {
-    return <p className="text-sm text-muted-foreground">Aún no hay resultados. Al crear el envío en Brevo, pon la etiqueta <code className="select-all rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{stats.tag}</code>: con ella llegan aquí las entregas, aperturas, clics, bajas y rebotes.</p>
+  const tests = Object.values(stats.test_events || {}).reduce((sum, value) => sum + value, 0)
+  const testLine = tests ? <p className="text-xs text-muted-foreground">Las pruebas enviadas al equipo han generado {integer.format(tests)} eventos; no cuentan en estos resultados.</p> : null
+  if (!stats.last_event_at || tests && !Object.values(counts).some(Boolean)) {
+    return <div className="grid gap-1"><p className="text-sm text-muted-foreground">Aún no hay resultados. Cuando se envíe la campaña, Brevo irá informando aquí de las entregas, aperturas, clics, bajas y rebotes.</p>{testLine}</div>
   }
+  const rejected = counts.blocked + counts.invalid
   return <div className="grid gap-3">
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Metric label="Entregados" value={counts.delivered} detail="Llegaron al buzón" />
@@ -109,7 +125,55 @@ function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
       <Metric label="Aperturas" value={counts.opened} detail="Orientativo: algunos correos las cuentan solos" />
       <Metric label="Bajas y spam" value={counts.unsubscribed + counts.spam} detail={`${integer.format(counts.spam)} marcaron spam · no recibirán más`} tone={counts.spam ? 'text-destructive' : ''} />
     </div>
-    <p className="text-xs text-muted-foreground">{integer.format(counts.hard_bounce)} rebotes definitivos (ya no se les escribirá) y {integer.format(counts.soft_bounce)} temporales. Último evento: {formatDate(stats.last_event_at, true)}. Etiqueta en Brevo: <code className="select-all font-mono">{stats.tag}</code>.</p>
+    <p className="text-xs text-muted-foreground">{integer.format(counts.hard_bounce)} rebotes definitivos y {integer.format(rejected)} direcciones bloqueadas o no válidas (ya no se les escribirá), {integer.format(counts.soft_bounce)} rebotes temporales. Último evento: {formatDate(stats.last_event_at, true)}. Etiqueta en Brevo: <code className="select-all font-mono">{stats.tag}</code>.</p>
+    {testLine}
+  </div>
+}
+
+// Sending: AvantIA sends each guest's email through Brevo, in batches, from the worker.
+function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignDetail; dirty: boolean; onChange: (detail: CampaignDetail) => void; onError: (message: string) => void }) {
+  const send: CampaignSendSummary = campaign.send
+  const [busy, setBusy] = useState(false)
+  const status = campaign.status
+  const blocked = !send.sending_enabled ? 'El envío a clientes está desactivado en el servidor (CAMPAIGN_SENDING_ENABLED).'
+    : !send.brevo_configured ? 'Falta la clave de API de Brevo en el servidor (BREVO_API_KEY).'
+    : dirty ? 'Guarda los cambios antes de enviar.'
+    : !campaign.windows.length ? 'Añade fechas libres antes de enviar.'
+    : !send.pending ? 'No queda nadie por enviar.' : ''
+  const minutes = Math.max(1, Math.ceil(send.pending / send.per_minute))
+
+  async function start() {
+    const verb = status === 'paused' ? 'Reanudar el envío' : 'Enviar la campaña'
+    const typed = window.prompt(`${verb} «${campaign.name}» a ${integer.format(send.pending)} clientes por Brevo. Tardará unos ${minutes} min y no se puede deshacer.\n\nEscribe ${send.pending} para confirmar.`)
+    if (typed === null) return
+    if (typed.trim() !== String(send.pending)) { onError('El número no coincide: no se ha enviado nada.'); return }
+    setBusy(true)
+    try { onChange(await api<CampaignDetail>(`/api/campaigns/${campaign.id}/send`, { method: 'POST', body: JSON.stringify({ expected: send.pending }) })) }
+    catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+  }
+
+  async function pause() {
+    setBusy(true)
+    try { onChange(await api<CampaignDetail>(`/api/campaigns/${campaign.id}/pause`, { method: 'POST' })) }
+    catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+  }
+
+  return <div className="grid gap-3">
+    {status !== 'draft' && <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <Metric label="Enviados" value={send.sent} detail={send.sent_at ? `Terminó el ${formatDate(send.sent_at, true)}` : `Empezó el ${formatDate(send.started_at, true)}`} tone="text-success-ink" />
+      <Metric label="Pendientes" value={send.pending} detail={status === 'sending' ? `Unos ${minutes} min a ${integer.format(send.per_minute)} por minuto` : 'Aún por enviar'} />
+      <Metric label="Omitidos" value={send.skipped} detail="Se dieron de baja antes de su envío" />
+      <Metric label="Con problema" value={send.failed + send.sending} detail={send.sending ? `${integer.format(send.sending)} sin confirmar: no se reenvían` : 'Brevo rechazó su dirección'} tone={send.failed + send.sending ? 'text-destructive' : ''} />
+    </div>}
+    {send.error && status === 'paused' && <Alert variant="destructive">Envío pausado: {send.error}</Alert>}
+    <div className="flex flex-wrap items-center gap-3">
+      {status === 'sending'
+        ? <Button type="button" variant="outline" disabled={busy} onClick={() => void pause()}><Pause size={16} aria-hidden="true" /> Pausar envío</Button>
+        : status !== 'sent' && <Button type="button" disabled={busy || !!blocked} onClick={() => void start()}>{status === 'paused' ? <Play size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} {status === 'paused' ? `Reanudar envío (${integer.format(send.pending)})` : `Enviar a ${integer.format(send.pending)} clientes`}</Button>}
+      <p className="text-sm text-muted-foreground">{status === 'sent' ? 'Campaña enviada. Los resultados siguen llegando desde Brevo.'
+        : status === 'sending' ? 'Enviando desde AvantIA por Brevo. Puedes cerrar esta página: el envío sigue en el servidor.'
+        : blocked || `Cada cliente recibe su versión desde ${campaign.sender}. Antes, envíate una prueba desde la vista previa.`}</p>
+    </div>
   </div>
 }
 
@@ -143,8 +207,8 @@ export function Campaigns({ onRetention }: { onRetention: () => void }) {
 
 function DemoNotice() {
   return <Alert variant="info" role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    <strong className="text-xs font-semibold uppercase tracking-wide">Se envía desde Brevo</strong>
-    <span>AvantIA prepara la campaña, su audiencia y cada email tal como lo recibiría el cliente, pero no envía correos. «Exportar para Brevo» descarga los contactos y las plantillas para crear allí el envío.</span>
+    <strong className="text-xs font-semibold uppercase tracking-wide">Se envía desde AvantIA</strong>
+    <span>AvantIA prepara cada email tal como lo recibirá el cliente y lo envía por Brevo, que solo lo entrega y mide los resultados. Nada sale sin que alguien pulse «Enviar» y confirme el número de destinatarios.</span>
   </Alert>
 }
 
@@ -185,7 +249,7 @@ function CampaignList({ onOpen, onRetention }: { onOpen: (id: number) => void; o
             <TableCell className="max-w-80 text-sm text-muted-foreground">{filtersText(item.filters)}</TableCell>
             <TableCell className="text-right tabular-nums"><strong className="font-semibold">{integer.format(item.included)}</strong><small className="block text-xs text-muted-foreground">de {integer.format(item.candidates)} candidatos</small></TableCell>
             <TableCell className="font-mono text-xs">{item.offer?.code || '—'}</TableCell>
-            <TableCell><Badge className="bg-muted text-muted-foreground">Borrador</Badge></TableCell>
+            <TableCell><StatusBadge status={item.status} /></TableCell>
             <TableCell className="whitespace-nowrap text-sm text-muted-foreground">{formatDate(item.updated_at, true)}</TableCell>
           </TableRow>)}</TableBody>
         </Table>
@@ -203,7 +267,6 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const [offer, setOffer] = useState<CampaignOffer>({ code: '', valid_until: '', cta_url: '' })
   const [windows, setWindows] = useState<CampaignWindow[]>([])
   const [template, setTemplate] = useState<CampaignTemplate>('recovery')
-  const [exporting, setExporting] = useState(false)
   const [language, setLanguage] = useState<CampaignLanguage>('es')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -247,6 +310,19 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     }, 350)
     return () => window.clearTimeout(timer)
   }, [campaign, id, template, content, offer, windows, target, sampleBedrooms])
+
+  // While the worker sends, the counters refresh on their own.
+  const sending = campaign?.status === 'sending'
+  useEffect(() => {
+    if (!sending) return
+    const timer = window.setInterval(() => {
+      api<CampaignDetail>(`/api/campaigns/${id}`).then(detail => {
+        setCampaign(detail)
+        setRecipientsVersion(value => value + 1)
+      }).catch(() => undefined)
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [id, sending])
 
   // The proposed text of a language, from the texts chosen now (saved or not).
   function proposed(code: CampaignLanguage) {
@@ -305,14 +381,6 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     setTemplate(code); setDirty(true); setNotice('')
   }
 
-  async function exportBrevo() {
-    setExporting(true); setError(''); setNotice('')
-    try {
-      await apiDownload(`/api/campaigns/${id}/export/brevo`, `brevo-campana-${id}.zip`)
-      setNotice('Exportación descargada. Sigue los pasos de LEEME.txt para crear la campaña en Brevo; no se ha enviado nada.')
-    } catch (err) { setError((err as Error).message) } finally { setExporting(false) }
-  }
-
   async function rebuild() {
     setRebuilding(true); setError(''); setNotice('')
     try {
@@ -345,8 +413,8 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     setTesting(true); setTestResult(null)
     const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms, to: testTo.trim() }
     try {
-      const result = await api<{ to: string; subject: string }>(`/api/campaigns/${id}/test-send`, { method: 'POST', body: JSON.stringify(body) })
-      setTestResult({ ok: true, message: `Prueba enviada a ${result.to}: «${result.subject}».` })
+      const result = await api<{ to: string; subject: string; via: string }>(`/api/campaigns/${id}/test-send`, { method: 'POST', body: JSON.stringify(body) })
+      setTestResult({ ok: true, message: `Prueba enviada ${result.via === 'brevo' ? 'por Brevo ' : ''}a ${result.to}: «${result.subject}».` })
     } catch (err) { setTestResult({ ok: false, message: (err as Error).message }) } finally { setTesting(false) }
   }
 
@@ -362,6 +430,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   if (!campaign) return <div className="grid gap-3" role="status" aria-label="Cargando campaña"><Skeleton className="h-16 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>
 
   const audience = campaign.audience
+  const locked = campaign.status !== 'draft'
   const defaults = campaign.templates.find(item => item.code === template)?.content || campaign.defaults
   const fields = content[language] || defaults[language]
   const enabled = !!content[language]
@@ -376,18 +445,23 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
         <label className="grid gap-1 text-xs font-medium text-muted-foreground">Nombre de la campaña
           <Input className="max-w-xl text-lg font-semibold text-foreground" value={name} maxLength={150} onChange={event => { setName(event.target.value); setDirty(true) }} />
         </label>
-        <p className="text-xs text-muted-foreground">{campaign.created_by ? `Creada por ${campaign.created_by}` : 'Creada'} el {formatDate(campaign.created_at, true)} · <Badge className="bg-muted text-muted-foreground">Borrador</Badge></p>
+        <p className="text-xs text-muted-foreground">{campaign.created_by ? `Creada por ${campaign.created_by}` : 'Creada'} el {formatDate(campaign.created_at, true)} · <StatusBadge status={campaign.status} /></p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      {!locked && <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="ghost" onClick={() => void remove()}><Trash2 size={16} aria-hidden="true" /> Eliminar</Button>
-        <Button type="button" variant="outline" onClick={() => void exportBrevo()} disabled={dirty || exporting || !windows.length || !audience.included} title={dirty ? 'Guarda los cambios antes de exportar' : !windows.length ? 'Añade fechas libres antes de exportar' : 'Descarga los contactos y las plantillas para enviarla desde Brevo'}><Download size={16} aria-hidden="true" /> {exporting ? 'Exportando…' : 'Exportar para Brevo'}</Button>
         <Button type="button" onClick={() => void save()} disabled={!dirty || saving}><Save size={16} aria-hidden="true" /> {saving ? 'Guardando…' : dirty ? 'Guardar cambios' : 'Guardado'}</Button>
-      </div>
+      </div>}
     </div>
 
     <DemoNotice />
+    {locked && <Alert variant="info" role="status">La campaña ya se ha empezado a enviar: sus textos, fechas y destinatarios no se pueden cambiar.</Alert>}
     {error && <Alert variant="destructive">{error}</Alert>}
     {notice && <Alert variant="success" role="status">{notice}</Alert>}
+
+    <section aria-labelledby="send-title" className="grid gap-3">
+      <h2 id="send-title" className="text-lg font-semibold">Envío</h2>
+      <SendPanel campaign={campaign} dirty={dirty} onChange={detail => { setCampaign(detail); setError(''); setRecipientsVersion(value => value + 1) }} onError={message => setError(message)} />
+    </section>
 
     <section aria-labelledby="results-title" className="grid gap-3">
       <h2 id="results-title" className="text-lg font-semibold">Resultados en Brevo</h2>
@@ -400,7 +474,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
           <h2 id="audience-title" className="text-lg font-semibold">1 · Audiencia</h2>
           <p className="text-sm text-muted-foreground">{filtersText(campaign.filters)}. Calculada el {formatDate(campaign.audience_built_at, true)}.</p>
         </div>
-        <Button type="button" variant="outline" onClick={() => void rebuild()} disabled={rebuilding}><RefreshCw size={16} aria-hidden="true" className={rebuilding ? 'animate-spin motion-reduce:animate-none' : ''} /> {rebuilding ? 'Recalculando…' : 'Recalcular audiencia'}</Button>
+        <Button type="button" variant="outline" onClick={() => void rebuild()} disabled={rebuilding || locked}><RefreshCw size={16} aria-hidden="true" className={rebuilding ? 'animate-spin motion-reduce:animate-none' : ''} /> {rebuilding ? 'Recalculando…' : 'Recalcular audiencia'}</Button>
       </div>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Metric label="Candidatos" value={audience.candidates} detail="Huéspedes que cumplen los filtros" />
@@ -530,7 +604,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
     </section>
 
-    <Recipients campaignId={id} version={recipientsVersion} onShow={showRecipient} onChanged={audience => setCampaign(current => current ? { ...current, audience } : current)} />
+    <Recipients campaignId={id} version={recipientsVersion} locked={locked} onShow={showRecipient} onChanged={audience => setCampaign(current => current ? { ...current, audience } : current)} />
 
     <section aria-labelledby="send-title" className="grid gap-3">
       <h2 id="send-title" className="text-lg font-semibold">5 · Envío</h2>
@@ -545,7 +619,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   </div>
 }
 
-function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: number; version: number; onShow: (recipient: CampaignRecipient) => void; onChanged: (audience: CampaignDetail['audience']) => void }) {
+function Recipients({ campaignId, version, locked, onShow, onChanged }: { campaignId: number; version: number; locked: boolean; onShow: (recipient: CampaignRecipient) => void; onChanged: (audience: CampaignDetail['audience']) => void }) {
   const [status, setStatus] = useState<'included' | 'excluded'>('included')
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -606,7 +680,7 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
       <div className="overflow-x-auto">
         <Table className="min-w-[60rem]">
           <TableHeader><TableRow>
-            <TableHead>Huésped</TableHead><TableHead>Idioma</TableHead><TableHead>Historial</TableHead><TableHead>Última estancia</TableHead>{status === 'excluded' ? <TableHead>Motivo</TableHead> : <TableHead>En Brevo</TableHead>}<TableHead className="text-right">Acciones</TableHead>
+            <TableHead>Huésped</TableHead><TableHead>Idioma</TableHead><TableHead>Historial</TableHead><TableHead>Última estancia</TableHead>{status === 'excluded' ? <TableHead>Motivo</TableHead> : <TableHead>Envío</TableHead>}<TableHead className="text-right">Acciones</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {items.map(item => <TableRow key={item.id}>
@@ -614,11 +688,11 @@ function Recipients({ campaignId, version, onShow, onChanged }: { campaignId: nu
               <TableCell className="text-sm">{item.language_raw || '—'}{!item.language_known && <small className="block text-xs text-muted-foreground">recibe inglés</small>}</TableCell>
               <TableCell className="whitespace-nowrap text-sm tabular-nums">{item.stays} {item.stays === 1 ? 'estancia' : 'estancias'}<small className="block text-xs text-muted-foreground">{item.years.join(', ')}{item.months?.length ? ` · suele venir en ${monthList(item.months)}` : ''}</small></TableCell>
               <TableCell className="max-w-64 text-sm">{formatDate(item.last_stay_start)}<small className="block truncate text-xs text-muted-foreground" title={item.last_property_name || item.property_name || undefined}>{item.last_property_name || item.property_name || '—'}</small></TableCell>
-              {status === 'excluded' ? <TableCell className="text-sm">{item.exclusion_label}</TableCell> : <TableCell className="text-sm">{item.outcome ? <Badge className={OUTCOME_TONES[item.outcome]}>{OUTCOME_LABELS[item.outcome]}</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>}
+              {status === 'excluded' ? <TableCell className="text-sm">{item.exclusion_label}</TableCell> : <TableCell className="text-sm">{item.outcome ? <Badge className={OUTCOME_TONES[item.outcome]}>{OUTCOME_LABELS[item.outcome]}</Badge> : item.send_status ? <Badge className={SEND_TONES[item.send_status]} title={item.send_error || undefined}>{SEND_LABELS[item.send_status]}</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>}
               <TableCell className="text-right"><div className="flex justify-end gap-1">
                 {(item.status === 'included' || item.exclusion_reason === 'manual') && <Button type="button" variant="ghost" size="sm" onClick={() => onShow(item)}><Eye size={15} aria-hidden="true" /> Ver email</Button>}
-                {item.status === 'included' && <Button type="button" variant="ghost" size="sm" disabled={busy === item.id} onClick={() => void toggle(item)}><UserMinus size={15} aria-hidden="true" /> Excluir</Button>}
-                {item.exclusion_reason === 'manual' && <Button type="button" variant="ghost" size="sm" disabled={busy === item.id} onClick={() => void toggle(item)}><UserPlus size={15} aria-hidden="true" /> Incluir</Button>}
+                {item.status === 'included' && !locked && <Button type="button" variant="ghost" size="sm" disabled={busy === item.id} onClick={() => void toggle(item)}><UserMinus size={15} aria-hidden="true" /> Excluir</Button>}
+                {item.exclusion_reason === 'manual' && !locked && <Button type="button" variant="ghost" size="sm" disabled={busy === item.id} onClick={() => void toggle(item)}><UserPlus size={15} aria-hidden="true" /> Incluir</Button>}
               </div></TableCell>
             </TableRow>)}
             {!loading && items.length === 0 && <TableRow><TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">{query ? 'Nadie coincide con la búsqueda.' : status === 'included' ? 'Nadie recibiría esta campaña con los filtros elegidos.' : 'Nadie queda excluido.'}</TableCell></TableRow>}

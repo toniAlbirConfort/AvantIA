@@ -289,12 +289,24 @@ export type CampaignDetail = {
   offer: CampaignOffer; windows: CampaignWindow[]; created_by: string | null; created_at: string; updated_at: string
   audience_built_at: string | null; audience: CampaignAudience; sender: string; test_to: string
   brevo: CampaignBrevoStats
+  send: CampaignSendSummary
   languages: { code: CampaignLanguage; label: string }[]; fallback_language: CampaignLanguage
   variables: { name: string; label: string }[]; defaults: Record<CampaignLanguage, CampaignContentFields>
   templates: { code: CampaignTemplate; label: string; content: Record<CampaignLanguage, CampaignContentFields> }[]
 }
-export type CampaignOutcome = 'spam' | 'unsubscribed' | 'hard_bounce' | 'click' | 'opened' | 'delivered' | 'soft_bounce'
-export type CampaignBrevoStats = { counts: Record<CampaignOutcome, number>; last_event_at: string | null; tag: string }
+export type CampaignOutcome =
+  | 'spam' | 'unsubscribed' | 'hard_bounce' | 'blocked' | 'invalid' | 'click' | 'opened' | 'delivered'
+  | 'soft_bounce' | 'deferred' | 'error'
+export type CampaignBrevoStats = {
+  counts: Record<CampaignOutcome, number>; last_event_at: string | null; tag: string
+  test_events: Record<string, number>
+}
+export type CampaignSendStatus = 'sending' | 'sent' | 'failed' | 'skipped'
+export type CampaignSendSummary = {
+  enabled: boolean; sending_enabled: boolean; brevo_configured: boolean; per_minute: number
+  pending: number; sending: number; sent: number; failed: number; skipped: number
+  started_at: string | null; sent_at: string | null; error: string | null
+}
 export type CampaignRecipient = {
   outcome: CampaignOutcome | null
   id: number; display_name: string; first_name: string | null; email: string | null
@@ -303,6 +315,7 @@ export type CampaignRecipient = {
   years: number[]; stays: number; nights: number; total: string; last_stay_start: string
   last_stay_end: string; property_name: string | null; channel: string | null; country: string | null
   language_known: boolean; months?: number[]; last_property_name?: string | null
+  send_status: CampaignSendStatus | null; sent_at: string | null; send_error: string | null
 }
 export type CampaignPreview = {
   language: CampaignLanguage; requested_language: string; sample: boolean; from: string; to: string | null

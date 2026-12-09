@@ -1,26 +1,27 @@
 """HTTP endpoints of the win-back campaigns (see app/campaigns.py).
 
-Nothing here sends email: campaigns are prepared, their audience frozen and every email
-previewed. The only public endpoint is the unsubscribe link printed in each email.
+Campaigns are prepared, their audience frozen and every email previewed here. Sending is
+started here too, but the emails leave from the worker through Brevo (app.campaign_send).
+The public endpoints are the unsubscribe link, the email images and Brevo's webhook.
 """
 
 from __future__ import annotations
 
 import hmac
 import json
-import re
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import admin_user, current_user
 from app.brevo_events import campaign_stats, ingest, recipient_outcomes
-from app.campaign_export import export_brevo
+from app.brevo_mail import BrevoMailError, campaign_tags, send_email
+from app.campaign_send import SendError, assert_editable, pause, send_summary, start
 from app.campaign_windows import (
     WindowError,
     suggest_windows,
@@ -39,24 +40,27 @@ from app.campaigns import (
     CampaignError,
     audience_summary,
     build_audience,
+    company_name,
     default_name,
     default_offer,
     render,
+    reply_to_address,
     sender,
+    sender_address,
     unsubscribe,
     unsubscribe_page,
     validate_content,
     validate_offer,
 )
 from app.config import get_settings
-from app.customers import fold
 from app.db import get_db
-from app.integrations import smtp_send_campaign_test
+from app.integrations import internal_addresses, smtp_send_campaign_test
 from app.models import AuditEvent, MailingCampaign, MailingRecipient, User
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
 Operator = Annotated[User, Depends(current_user)]
+Admin = Annotated[User, Depends(admin_user)]
 
 
 class FiltersIn(BaseModel):
@@ -98,6 +102,16 @@ def _campaign(db: Session, campaign_id: int) -> MailingCampaign:
     return campaign
 
 
+def _editable(db: Session, campaign_id: int) -> MailingCampaign:
+    """A campaign whose texts, dates and audience can still change: not sent yet."""
+    campaign = _campaign(db, campaign_id)
+    try:
+        assert_editable(campaign)
+    except SendError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return campaign
+
+
 def _window_status(db: Session, windows: list[dict]) -> list[dict]:
     availability = window_availability(db, windows)
     return [
@@ -127,6 +141,7 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "audience_built_at": campaign.audience_built_at,
         "audience": audience_summary(db, campaign),
         "brevo": campaign_stats(db, campaign.id),
+        "send": send_summary(db, campaign),
         "sender": sender(),
         "test_to": get_settings().campaign_test_to,
         "languages": [{"code": code, "label": LANGUAGE_NAMES[code]} for code in LANGUAGES],
@@ -215,7 +230,7 @@ def get_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
 
 @router.patch("/api/campaigns/{campaign_id}")
 def update_campaign(campaign_id: int, payload: CampaignPatch, db: Db, user: Operator) -> dict:
-    campaign = _campaign(db, campaign_id)
+    campaign = _editable(db, campaign_id)
     try:
         if payload.name is not None:
             campaign.name = payload.name.strip()
@@ -237,7 +252,7 @@ def update_campaign(campaign_id: int, payload: CampaignPatch, db: Db, user: Oper
 
 @router.post("/api/campaigns/{campaign_id}/audience")
 def rebuild_audience(campaign_id: int, db: Db, user: Operator) -> dict:
-    campaign = _campaign(db, campaign_id)
+    campaign = _editable(db, campaign_id)
     try:
         build_audience(db, campaign)
     except ValueError as exc:
@@ -251,6 +266,9 @@ def rebuild_audience(campaign_id: int, db: Db, user: Operator) -> dict:
 @router.delete("/api/campaigns/{campaign_id}")
 def delete_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
     campaign = _campaign(db, campaign_id)
+    if campaign.status != "draft":
+        # Its emails carry unsubscribe links that must keep working.
+        raise HTTPException(409, "Una campaña enviada o en envío no se puede borrar")
     _audit(db, user, "campaign.deleted", campaign)
     db.query(MailingRecipient).filter(MailingRecipient.campaign_id == campaign.id).delete()
     db.delete(campaign)
@@ -280,6 +298,7 @@ def _recipient_view(row: MailingRecipient, outcome: str | None = None) -> dict:
         "status": row.status, "exclusion_reason": row.exclusion_reason,
         "exclusion_label": EXCLUSION_REASONS.get(row.exclusion_reason or ""),
         "avantio_id": row.avantio_id, **(row.data or {}),
+        "send_status": row.send_status, "sent_at": row.sent_at, "send_error": row.send_error,
     }
 
 
@@ -321,7 +340,7 @@ def campaign_recipients(
 def update_recipient(
     campaign_id: int, recipient_id: int, payload: RecipientPatch, db: Db, user: Operator
 ) -> dict:
-    campaign = _campaign(db, campaign_id)
+    campaign = _editable(db, campaign_id)
     row = db.get(MailingRecipient, recipient_id)
     if row is None or row.campaign_id != campaign.id:
         raise HTTPException(404, "Destinatario no encontrado")
@@ -448,40 +467,86 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
     subject = f"[PRUEBA] {email['subject']}"
-    try:
-        smtp_send_campaign_test(
-            to=payload.to, subject=subject, text=email["text"], html_body=email["html"]
+    via = "brevo" if get_settings().brevo_api_key else "smtp"
+    if via == "brevo":
+        # The same path as the real send, so Brevo's events of the test reach the webhook.
+        try:
+            addresses = internal_addresses(payload.to)
+        except RuntimeError as exc:
+            raise HTTPException(
+                400, "Las pruebas solo se envían a direcciones internas de la empresa"
+            ) from exc
+        if not addresses:
+            raise HTTPException(400, "Indica la dirección de prueba")
+        hosted = render(
+            draft, language=payload.language, recipient=recipient,
+            availability=window_availability(db, draft.windows), test=True,
+            sample_bedrooms=payload.sample_bedrooms, hosted_images=True,
         )
-    except RuntimeError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except OSError as exc:
-        raise HTTPException(502, "El servidor de correo no aceptó el envío") from exc
-    _audit(db, user, "campaign.test_sent", campaign, to=payload.to,
+        try:
+            for address in addresses:
+                send_email(
+                    to=address, subject=subject, html=hosted["html"], text=hosted["text"],
+                    sender_email=sender_address(), sender_name=company_name(),
+                    reply_to=reply_to_address(), tags=campaign_tags(campaign.id, test=True),
+                    # Also tries the unsubscribe header; the test link unsubscribes nobody.
+                    unsubscribe_url=hosted["unsubscribe_url"],
+                )
+        except BrevoMailError as exc:
+            raise HTTPException(502, str(exc)) from exc
+    else:
+        try:
+            smtp_send_campaign_test(
+                to=payload.to, subject=subject, text=email["text"], html_body=email["html"]
+            )
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(502, "El servidor de correo no aceptó el envío") from exc
+    _audit(db, user, "campaign.test_sent", campaign, to=payload.to, via=via,
            recipient_id=payload.recipient_id, language=email["language"])
     db.commit()
-    return {"ok": True, "to": payload.to, "subject": subject, "language": email["language"]}
+    return {"ok": True, "to": payload.to, "subject": subject, "language": email["language"],
+            "via": via}
 
 
-@router.get("/api/campaigns/{campaign_id}/export/brevo")
-def export_brevo_zip(campaign_id: int, db: Db, user: Operator) -> Response:
-    """ZIP to send the campaign from Brevo (see app/campaign_export.py). Sends nothing."""
+class SendIn(BaseModel):
+    # The number of guests the operator confirmed: the send is refused if it changed.
+    expected: int = Field(ge=1)
+
+
+@router.post("/api/campaigns/{campaign_id}/send")
+def send_campaign(campaign_id: int, payload: SendIn, db: Db, user: Admin) -> dict:
+    """Start or resume the send to the customers. The worker sends the emails."""
+    campaign = _campaign(db, campaign_id)
+    resumed = campaign.status == "paused"
+    try:
+        start(db, campaign, user_id=user.id, expected=payload.expected)
+    except SendError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    _audit(db, user, "campaign.send_resumed" if resumed else "campaign.send_started",
+           campaign, recipients=payload.expected)
+    db.commit()
+    return _detail(db, campaign)
+
+
+@router.post("/api/campaigns/{campaign_id}/pause")
+def pause_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
+    """Stop the send after the email in progress; it can be resumed later."""
     campaign = _campaign(db, campaign_id)
     try:
-        content, summary = export_brevo(db, campaign)
-    except CampaignError as exc:
+        pause(campaign)
+    except SendError as exc:
         raise HTTPException(400, str(exc)) from exc
-    _audit(db, user, "campaign.exported", campaign, target="brevo", **summary)
+    _audit(db, user, "campaign.send_paused", campaign)
     db.commit()
-    name = re.sub(r"[^a-z0-9]+", "-", fold(campaign.name)).strip("-") or "campana"
-    return Response(
-        content, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="brevo-{name}.zip"'},
-    )
+    return _detail(db, campaign)
 
 
 @router.get("/api/public/campaigns/assets/{name}")
 def campaign_asset(name: str) -> FileResponse:
-    """Letterhead and signature of exported emails, which link them instead of embedding."""
+    """Letterhead and signature of the emails Brevo delivers, which link them."""
     path = PUBLIC_ASSETS.get(name)
     if path is None or not path.is_file():
         raise HTTPException(404, "No encontrado")

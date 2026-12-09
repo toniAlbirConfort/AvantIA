@@ -625,11 +625,24 @@ def normalize_language(value: str | None) -> str | None:
 
 
 def company_name() -> str:
-    return get_settings().smtp_from_name.strip() or "Albir Confort Holidays"
+    settings = get_settings()
+    return (
+        settings.campaign_from_name.strip() or settings.smtp_from_name.strip()
+        or "Albir Confort Holidays"
+    )
+
+
+def sender_address() -> str:
+    settings = get_settings()
+    return settings.campaign_from.strip() or settings.smtp_from.strip()
+
+
+def reply_to_address() -> str:
+    return get_settings().campaign_reply_to.strip() or sender_address()
 
 
 def sender() -> str:
-    address = get_settings().smtp_from.strip()
+    address = sender_address()
     return f"{company_name()} <{address}>" if address else company_name()
 
 
@@ -1201,14 +1214,15 @@ def _text(language: str, parts: dict, unsubscribe: str) -> str:
 def render(
     campaign: MailingCampaign, *, language: str, recipient: MailingRecipient | None = None,
     availability: dict[str, dict] | None = None, today: date | None = None,
-    test: bool = False, sample_bedrooms: int | None = None,
+    test: bool = False, sample_bedrooms: int | None = None, hosted_images: bool = False,
 ) -> dict:
     """The email as the guest would get it: subject, preheader, HTML and plain text.
 
     ``availability`` (from campaign_windows.window_availability) says which apartments are
     free in each window; without it every window counts as open. A ``test`` email (sent
     to the team) gets an unsubscribe link that leads nowhere, so clicking it cannot
-    unsubscribe the guest whose version was sent.
+    unsubscribe the guest whose version was sent. ``hosted_images`` links the letterhead
+    and signature from the public URL instead of embedding them, for emails sent by Brevo.
     """
     content = campaign.content or {}
     if recipient is not None:
@@ -1282,7 +1296,10 @@ def render(
         "to": recipient.email if recipient is not None else None,
         "subject": parts["subject"],
         "preheader": parts["preheader"],
-        "html": _layout(used, parts, unsubscribe, style=template_style(campaign.template)),
+        "html": _layout(
+            used, parts, unsubscribe, hosted_images=hosted_images,
+            style=template_style(campaign.template),
+        ),
         "text": _text(used, parts, unsubscribe),
         "unsubscribe_url": unsubscribe,
         "windows": [
