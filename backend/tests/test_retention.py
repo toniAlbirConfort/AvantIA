@@ -104,7 +104,7 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert by_name["toni vuelve"]["match"] == "none"
     assert result["summary"] == {
         "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
-        "dismissed_inquiries": 0, "lapsed_inquiries": 0,
+        "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
     }
 
 
@@ -326,6 +326,38 @@ def test_information_requests_this_year(asked):
     # January 2027) no longer hides her in 2027.
     later = retention_view(asked, target_year=TARGET + 1, today=TODAY)
     assert "carol hadley" in {item["key"] for item in later["items"]}
+
+
+def test_declined_requests_and_owner_cancellations_hide_the_guest(db):
+    stays(
+        db,
+        # Lea's request was declined in Avantio itself ("Petición desestimada").
+        ("Lea Mora", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Lea Mora", date(TARGET, 7, 1), "dismissed", "Albir Confort"),
+        # The owner cancelled Max's stay this year.
+        ("Max Roig", date(2024, 6, 1), "paid", "Albir Confort"),
+        ("Max Roig", date(TARGET, 8, 1), "owner_cancelled", "Albir Confort"),
+        # Noa asked this year for next year and the team declined it.
+        ("Noa Vidal", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Noa Vidal", date(TARGET + 1, 5, 1), "dismissed", "Albir Confort", date(TARGET, 10, 1)),
+        # Olga cancelled herself: still one to win back.
+        ("Olga Sanz", date(2025, 6, 1), "paid", "Albir Confort"),
+        ("Olga Sanz", date(TARGET, 7, 1), "cancelled", "Albir Confort"),
+    )
+    result = retention_view(db, target_year=TARGET, today=TODAY)
+    assert [item["key"] for item in result["items"]] == ["olga sanz"]
+    assert result["summary"]["dismissed_inquiries"] == 2  # Lea and Noa
+    assert result["summary"]["owner_cancelled"] == 1  # Max
+
+    # With a month range they only count for those months: in June both are back on the list.
+    june = retention_view(db, target_year=TARGET, today=TODAY, month_from=6, month_to=6)
+    assert {"lea mora", "max roig"} <= {item["key"] for item in june["items"]}
+    assert june["summary"]["dismissed_inquiries"] == 0 and june["summary"]["owner_cancelled"] == 0
+
+    # The next year only sees its own records.
+    later = retention_view(db, target_year=TARGET + 1, today=TODAY)
+    assert {"lea mora", "max roig"} <= {item["key"] for item in later["items"]}
+    assert "noa vidal" not in {item["key"] for item in later["items"]}
 
 
 def test_requests_outside_the_month_range_are_listed(asked):
