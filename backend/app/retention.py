@@ -16,6 +16,10 @@ list and its campaigns. A request only counts for its arrival year, so a stay as
 December 2026 - January 2027 hides the guest in 2026 but not in 2027. With a month range,
 requests for other months of the target year are listed instead, like bookings.
 
+A request the team declined in Avantio ("Petición desestimada") and a booking the owner
+cancelled ("Cancelada propietario") hide the guest the same way, for the same dates. An
+ordinary cancellation does not: the guest decided not to come and is one to win back.
+
 A month range that wraps over the new year (December-January) is one season: the target
 year 2026 means December 2026 to January 2027, and every reference year counts its own
 winter the same way (see ``season_year``).
@@ -47,6 +51,8 @@ from app.planning import consolidated_reservations, latest_source_batch
 
 # Any of these in the target year means the guest has already booked again.
 ACTIVE_STATUSES = SOLD_STATUSES | {"pre_reservation"}
+# These hide the guest like an information request: a declined request, a stay the owner cancelled.
+DECLINED_STATUSES = frozenset({"dismissed", "owner_cancelled"})
 PLACEHOLDER_NAMES = {"huesped sin nombre", "no disponible", "uso de propietario"}
 CHANNELS = ("Directo", "Booking", "Expedia / Hotelbeds", "Airbnb", "Agencias y otros")
 CONTACT_FILTERS = ("any", "email", "phone", "opt_in")
@@ -256,7 +262,7 @@ def retention_view(
         "target_year": target, "base_years": years, "channels": list(CHANNELS),
         "summary": {
             "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
-            "dismissed_inquiries": 0, "lapsed_inquiries": 0,
+            "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
         },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
@@ -289,7 +295,7 @@ def retention_view(
         if not key or key in PLACEHOLDER_NAMES:
             continue
         active = row.status in ACTIVE_STATUSES
-        if row.status == "inquiry" and (
+        if (row.status == "inquiry" or row.status in DECLINED_STATUSES) and (
             (season(row.start_date) == target and in_months(row.start_date))
             or (
                 months is None and row.start_date.year > target
@@ -334,13 +340,19 @@ def retention_view(
         .where(ReservationDetail.locator.in_(locators))
     ).all())
     # Any such request hides the guest; the summary tells why, the request in progress
-    # first, then a dismissed one, then one whose dates passed without either.
-    rank = {"open": 0, "dismissed": 1, "lapsed": 2}
+    # first, then a dismissed one, then one whose dates passed without either, then a stay
+    # the owner cancelled.
+    rank = {"open": 0, "dismissed": 1, "lapsed": 2, "owner_cancelled": 3}
     hidden_by: dict[str, str] = {}
     for row in asked:
-        state = inquiry_state(
-            row.start_date, statuses.get(row.locator), notes.get(row.locator), today
-        )
+        if row.status == "dismissed":
+            state = "dismissed"
+        elif row.status == "owner_cancelled":
+            state = "owner_cancelled"
+        else:
+            state = inquiry_state(
+                row.start_date, statuses.get(row.locator), notes.get(row.locator), today
+            )
         key = fold(row.display_name)
         if key not in hidden_by or rank[state] < rank[hidden_by[key]]:
             hidden_by[key] = state
@@ -447,6 +459,7 @@ def retention_view(
             "open_inquiries": hidden["open"],
             "dismissed_inquiries": hidden["dismissed"],
             "lapsed_inquiries": hidden["lapsed"],
+            "owner_cancelled": hidden["owner_cancelled"],
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())
