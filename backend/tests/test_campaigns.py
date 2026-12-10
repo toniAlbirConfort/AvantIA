@@ -911,3 +911,25 @@ def test_test_emails_are_listed_with_their_events(client, data):
     assert newest["events"] == ["delivered", "click"] and newest["outcome"] == "click"
     assert newest["links"] == ["https://albirconfort-holidays.com/"]
     assert oldest["outcome"] == "opened" and oldest["links"] == []
+
+
+def test_listed_personal_address_can_get_tests(client, data, monkeypatch):
+    from app import campaigns_api
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "brevo_api_key", "brevo-key")
+    monkeypatch.setattr(settings, "smtp_from", "reservas@albirconfort.es")
+    sent = []
+    monkeypatch.setattr(campaigns_api, "send_email", lambda **kw: sent.append(kw) or "<t>")
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    payload = {"content": campaign["content"], "offer": campaign["offer"], "language": "es"}
+    url = f"/api/campaigns/{campaign['id']}/test-send"
+    refused = client.post(url, json={**payload, "to": "Equipo.Test@gmail.com"})
+    assert refused.status_code == 400 and "CAMPAIGN_TEST_ADDRESSES" in refused.json()["detail"]
+    monkeypatch.setattr(settings, "campaign_test_addresses", "equipo.test@gmail.com")
+    response = client.post(url, json={**payload, "to": "Equipo.Test@gmail.com"})
+    assert response.status_code == 200, response.text
+    assert sent[-1]["to"] == "Equipo.Test@gmail.com"
+    # Only that exact address: the rest of Gmail stays refused.
+    assert client.post(url, json={**payload, "to": "otro@gmail.com"}).status_code == 400
+    assert not [item for item in sent if item["to"] == "otro@gmail.com"]

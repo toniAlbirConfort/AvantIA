@@ -150,6 +150,28 @@ def internal_addresses(value: str) -> list[str]:
     return addresses
 
 
+def campaign_test_addresses(value: str) -> list[str]:
+    """The addresses a campaign test may go to: internal ones, plus the exact addresses of
+    CAMPAIGN_TEST_ADDRESSES (a team member's own mailbox, say). Raises for any other."""
+    allowed = {
+        parseaddr(item)[1].strip().lower()
+        for item in get_settings().campaign_test_addresses.split(",")
+        if item.strip()
+    }
+    addresses = [item.strip() for item in value.split(",") if item.strip()]
+    for address in addresses:
+        if parseaddr(address)[1].strip().lower() in allowed:
+            continue
+        try:
+            internal_addresses(address)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Las pruebas solo se envían a direcciones internas de la empresa o a las de "
+                "CAMPAIGN_TEST_ADDRESSES"
+            ) from exc
+    return addresses
+
+
 def smtp_send_internal_alert(*, to: str, subject: str, text: str) -> None:
     """Notice to the team itself (app.notifications), allowed under READ_ONLY_MODE.
 
@@ -173,17 +195,13 @@ def smtp_send_internal_alert(*, to: str, subject: str, text: str) -> None:
 def smtp_send_campaign_test(*, to: str, subject: str, text: str, html_body: str) -> None:
     """A campaign email sent to the team to check it, allowed under READ_ONLY_MODE.
 
-    It never reaches customers: every recipient must belong to INTERNAL_SENDER_DOMAINS.
+    It never reaches customers: every recipient must be internal or listed in
+    CAMPAIGN_TEST_ADDRESSES (see campaign_test_addresses).
     """
     settings = get_settings()
     if not settings.smtp_host or not settings.smtp_from:
         raise RuntimeError("SMTP no configurado")
-    try:
-        recipients = internal_addresses(to)
-    except RuntimeError as exc:
-        raise RuntimeError(
-            "Las pruebas solo se envían a direcciones internas de la empresa"
-        ) from exc
+    recipients = campaign_test_addresses(to)
     if not recipients:
         raise RuntimeError("Indica la dirección de prueba")
     message = build_email(

@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     internal_sender_domains: str = "albirconfort.es,albirconfort.com,albirconfort-holidays.com"
     # Address the campaign editor proposes for test sends (internal domains only).
     campaign_test_to: str = "toni@albirconfort.es"
+    # Exact addresses outside those domains that may also get campaign tests (comma-separated),
+    # such as a team member's personal mailbox. Never a whole domain.
+    campaign_test_addresses: str = ""
     internal_phone_numbers: str = ""
     # Acuse automático a consultas nuevas fuera de horario: off, shadow (solo registra) o send.
     auto_reply_mode: str = "off"
