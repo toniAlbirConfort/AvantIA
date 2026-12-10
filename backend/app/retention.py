@@ -20,6 +20,12 @@ A request the team declined in Avantio ("Petición desestimada") and a booking t
 cancelled ("Cancelada propietario") hide the guest the same way, for the same dates. An
 ordinary cancellation does not: the guest decided not to come and is one to win back.
 
+A household books under any of its names: a couple shares one email, and the stay this year
+may be in the partner's name. Reservations sharing the customer id or a non-OTA email of the
+guest's own reservations count as the guest's for the target year (see ``_households``). An
+email or id used by more than ``HOUSEHOLD_MAX_NAMES`` names belongs to an agency or a group
+organiser, not to one household, and joins nobody.
+
 A month range that wraps over the new year (December-January) is one season: the target
 year 2026 means December 2026 to January 2027, and every reference year counts its own
 winter the same way (see ``season_year``).
@@ -57,6 +63,8 @@ PLACEHOLDER_NAMES = {"huesped sin nombre", "no disponible", "uso de propietario"
 CHANNELS = ("Directo", "Booking", "Expedia / Hotelbeds", "Airbnb", "Agencias y otros")
 CONTACT_FILTERS = ("any", "email", "phone", "opt_in")
 MAX_BASE_YEARS = 12
+# An email or customer id shared by more names than this is an agency's or a group's.
+HOUSEHOLD_MAX_NAMES = 3
 INQUIRY_NOTE_MAX = 200
 
 
@@ -200,6 +208,38 @@ def _link(index: _CustomerIndex, key: str) -> dict:
     }
 
 
+def _households(db: Session, reservations: list) -> dict[str, set[str]]:
+    """Other guest names that book with the same customer id or email, per guest name.
+
+    Only identities used by at most HOUSEHOLD_MAX_NAMES names join guests; OTA relay
+    addresses never do (Booking gives every reservation its own).
+    """
+    details = {
+        row.locator: row for row in db.execute(select(
+            ReservationDetail.locator, ReservationDetail.customer_avantio_id,
+            ReservationDetail.customer_email, ReservationDetail.occupant_email,
+        ))
+    }
+    names: dict[str, set[str]] = defaultdict(set)
+    for row in reservations:
+        key = fold(row.display_name)
+        detail = details.get(row.locator)
+        if not key or key in PLACEHOLDER_NAMES or detail is None:
+            continue
+        if detail.customer_avantio_id:
+            names[f"id:{detail.customer_avantio_id}"].add(key)
+        for email in (detail.customer_email, detail.occupant_email):
+            email = (email or "").strip().lower()
+            if email and not is_ota_email(email):
+                names[f"email:{email}"].add(key)
+    households: dict[str, set[str]] = defaultdict(set)
+    for keys in names.values():
+        if 1 < len(keys) <= HOUSEHOLD_MAX_NAMES:
+            for key in keys:
+                households[key] |= keys - {key}
+    return households
+
+
 def _mode(values: list[str]) -> str | None:
     return Counter(values).most_common(1)[0][0] if values else None
 
@@ -263,6 +303,7 @@ def retention_view(
         "summary": {
             "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
             "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
+            "household": 0,
         },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
@@ -290,7 +331,8 @@ def retention_view(
     def season(day: date) -> int:
         return season_year(day, month_from, month_to)
 
-    for row in consolidated_reservations(db, batch).values():
+    reservations = list(consolidated_reservations(db, batch).values())
+    for row in reservations:
         key = fold(row.display_name)
         if not key or key in PLACEHOLDER_NAMES:
             continue
@@ -331,7 +373,10 @@ def retention_view(
     def is_garage(property_id: str) -> bool:
         return is_parking(categories.get(property_id), property_names.get(property_id, property_id))
 
-    asked = [row for key, rows in inquiries.items() if key in stays for row in rows]
+    households = _households(db, reservations)
+    # Requests of the guest's household count too, so read their status as well.
+    relevant = set(stays).union(*(households.get(key, set()) for key in stays))
+    asked = [row for key, rows in inquiries.items() if key in relevant for row in rows]
     listed = [row for key, rows in other_inquiries.items() if key in stays for row in rows]
     locators = {row.locator for row in asked + listed}
     statuses = followups_for(db, locators)
@@ -381,6 +426,11 @@ def retention_view(
             continue
         if key in hidden_by:
             hidden[hidden_by[key]] += 1
+            continue
+        # Someone of the household already booked or asked under another name.
+        household = households.get(key, set())
+        if household & returning or household & hidden_by.keys():
+            hidden["household"] += 1
             continue
         latest = max(rows, key=lambda row: row.start_date)
         main_property = _mode([row.property_id for row in rows])
@@ -460,6 +510,7 @@ def retention_view(
             "dismissed_inquiries": hidden["dismissed"],
             "lapsed_inquiries": hidden["lapsed"],
             "owner_cancelled": hidden["owner_cancelled"],
+            "household": hidden["household"],
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())
