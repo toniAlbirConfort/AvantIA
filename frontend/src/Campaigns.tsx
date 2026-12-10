@@ -33,6 +33,16 @@ const TEMPLATE_HINTS: Record<CampaignTemplate, string> = {
   escape_postcard: 'La misma escapada con aire de postal: fondo arena, botón terracota y un texto centrado en el sol de invierno.',
 }
 const RECIPIENTS_PAGE = 50
+// The example guest of the preview, editable to see each variable and variant of the email.
+type SampleGuest = { first_name: string; last_property_name: string; last_stay: string; stays: number; months: number[] }
+const SAMPLE_GUEST: SampleGuest = { first_name: 'Ana', last_property_name: 'Apartamento de ejemplo', last_stay: '2025-08', stays: 2, months: [7, 8] }
+function sampleBody(sample: SampleGuest) {
+  return {
+    first_name: sample.first_name.trim(), last_property_name: sample.last_property_name.trim(),
+    last_stay_start: /^\d{4}-\d{2}$/.test(sample.last_stay) ? `${sample.last_stay}-01` : undefined,
+    stays: sample.stays >= 1 && sample.stays <= 99 ? sample.stays : undefined, months: sample.months,
+  }
+}
 const MAX_WINDOWS = 12
 const WEEKDAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
 const percent = new Intl.NumberFormat('es-ES', { style: 'percent', maximumFractionDigits: 0 })
@@ -295,6 +305,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const [notice, setNotice] = useState('')
   const [target, setTarget] = useState<PreviewTarget>({ kind: 'sample', language: 'es' })
   const [sampleBedrooms, setSampleBedrooms] = useState(3)
+  const [sample, setSample] = useState<SampleGuest>(SAMPLE_GUEST)
   const [preview, setPreview] = useState<CampaignPreview | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
@@ -323,13 +334,13 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   useEffect(() => {
     if (!campaign) return
     const timer = window.setTimeout(() => {
-      const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms }
+      const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms, sample: sampleBody(sample) }
       api<CampaignPreview>(`/api/campaigns/${id}/preview`, { method: 'POST', body: JSON.stringify(body) })
         .then(result => { setPreview(result); setPreviewError('') })
         .catch(err => setPreviewError((err as Error).message))
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [campaign, id, template, content, offer, windows, target, sampleBedrooms])
+  }, [campaign, id, template, content, offer, windows, target, sampleBedrooms, sample])
 
   // While the worker sends, the counters refresh on their own.
   const sending = campaign?.status === 'sending'
@@ -431,7 +442,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
 
   async function sendTest() {
     setTesting(true); setTestResult(null)
-    const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms, to: testTo.trim() }
+    const body = target.kind === 'recipient' ? { template, content, offer, windows, recipient_id: target.id, to: testTo.trim() } : { template, content, offer, windows, language: target.language, sample_bedrooms: sampleBedrooms, sample: sampleBody(sample), to: testTo.trim() }
     try {
       const result = await api<{ to: string; subject: string; via: string }>(`/api/campaigns/${id}/test-send`, { method: 'POST', body: JSON.stringify(body) })
       setTestResult({ ok: true, message: `Prueba enviada ${result.via === 'brevo' ? 'por Brevo ' : ''}a ${result.to}: «${result.subject}».` })
@@ -580,19 +591,13 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
                   {campaign.languages.filter(item => content[item.code]).map(item => <option key={item.code} value={`s${item.code}`}>Cliente de ejemplo · {item.label}</option>)}
                 </Select>
               </label>
-              {target.kind === 'sample' && (
-                <label className="grid gap-1 text-xs font-medium">Estuvo en
-                  <Select value={String(sampleBedrooms)} onChange={event => setSampleBedrooms(Number(event.target.value))}>
-                    {[1, 2, 3].map(n => <option key={n} value={n}>{n} {n === 1 ? 'dormitorio' : 'dormitorios'}</option>)}
-                  </Select>
-                </label>
-              )}
               <div className="flex rounded-md border border-border bg-background p-1" role="group" aria-label="Tamaño de la vista previa">
                 <Button type="button" size="sm" variant={device === 'desktop' && !plainText ? 'secondary' : 'ghost'} aria-pressed={device === 'desktop' && !plainText} onClick={() => { setDevice('desktop'); setPlainText(false) }}><Monitor size={15} aria-hidden="true" /> Escritorio</Button>
                 <Button type="button" size="sm" variant={device === 'mobile' && !plainText ? 'secondary' : 'ghost'} aria-pressed={device === 'mobile' && !plainText} onClick={() => { setDevice('mobile'); setPlainText(false) }}><Smartphone size={15} aria-hidden="true" /> Móvil</Button>
                 <Button type="button" size="sm" variant={plainText ? 'secondary' : 'ghost'} aria-pressed={plainText} onClick={() => setPlainText(true)}>Texto</Button>
               </div>
             </div>
+            {target.kind === 'sample' && <SampleGuestEditor sample={sample} bedrooms={sampleBedrooms} onChange={setSample} onBedrooms={setSampleBedrooms} />}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 flex-1 text-xs text-muted-foreground">Elige un destinatario en la lista de abajo con «Ver email» para comprobar su versión personalizada.</p>
               <Button type="button" variant="outline" size="sm" disabled={!preview} onClick={openPreview}><ExternalLink size={15} aria-hidden="true" /> Abrir en otra pestaña</Button>
@@ -600,7 +605,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
           </Card>
           <Card className="grid gap-2 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">Enviar una prueba</h3>
-            <p className="text-xs leading-5 text-muted-foreground">Envía el email que estás viendo, con los cambios sin guardar, y el asunto marcado con [PRUEBA]. Solo a direcciones internas de la empresa. Su enlace de baja no da de baja a nadie.</p>
+            <p className="text-xs leading-5 text-muted-foreground">Envía el email que estás viendo, con los cambios sin guardar, y el asunto marcado con [PRUEBA]. Solo a direcciones internas de la empresa o a las autorizadas para pruebas. Su enlace de baja no da de baja a nadie.</p>
             <div className="flex flex-wrap items-end gap-2">
               <label className="grid min-w-56 flex-1 gap-1 text-xs font-medium">Enviar a<Input type="email" value={testTo} maxLength={300} onChange={event => { setTestTo(event.target.value); setTestResult(null) }} /></label>
               <Button type="button" variant="outline" disabled={testing || !testTo.trim() || !preview} onClick={() => void sendTest()}><Send size={16} aria-hidden="true" /> {testing ? 'Enviando…' : 'Enviar prueba'}</Button>
@@ -637,6 +642,33 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </Card>
     </section>
   </div>
+}
+
+function SampleGuestEditor({ sample, bedrooms, onChange, onBedrooms }: { sample: SampleGuest; bedrooms: number; onChange: (sample: SampleGuest) => void; onBedrooms: (bedrooms: number) => void }) {
+  const set = (patch: Partial<SampleGuest>) => onChange({ ...sample, ...patch })
+  const toggleMonth = (month: number) => set({ months: sample.months.includes(month) ? sample.months.filter(item => item !== month) : [...sample.months, month].sort((a, b) => a - b) })
+  return <fieldset className="grid gap-3 rounded-md border border-border p-3">
+    <legend className="px-1 text-xs font-semibold">Cliente de ejemplo</legend>
+    <p className="text-xs text-muted-foreground">Cambia sus datos para ver cada versión del email. Deja el nombre o el alojamiento vacíos para ver cómo queda sin ellos. {'{codigo}'} y {'{valida_hasta}'} salen de la oferta.</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="grid gap-1 text-xs font-medium">{'{nombre}'}<Input value={sample.first_name} maxLength={120} placeholder="Sin nombre" onChange={event => set({ first_name: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs font-medium">{'{alojamiento}'}<Input value={sample.last_property_name} maxLength={150} placeholder="Sin alojamiento" onChange={event => set({ last_property_name: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs font-medium">{'{ultima_estancia}'}<Input type="month" value={sample.last_stay} onChange={event => set({ last_stay: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs font-medium">{'{estancias}'}<Input type="number" min={1} max={99} value={sample.stays} onChange={event => set({ stays: Number(event.target.value) })} /></label>
+      <label className="grid gap-1 text-xs font-medium">Estuvo en
+        <Select value={String(bedrooms)} onChange={event => onBedrooms(Number(event.target.value))}>
+          {[1, 2, 3].map(n => <option key={n} value={n}>{n} {n === 1 ? 'dormitorio' : 'dormitorios'}</option>)}
+        </Select>
+      </label>
+    </div>
+    <div className="grid gap-1">
+      <span className="text-xs font-medium">{'{mes_habitual}'}: meses en que suele venir</span>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Meses en que suele venir">
+        {MONTHS.map((label, index) => <Button key={label} type="button" size="sm" variant={sample.months.includes(index + 1) ? 'secondary' : 'ghost'} aria-pressed={sample.months.includes(index + 1)} onClick={() => toggleMonth(index + 1)}>{label.slice(0, 3)}</Button>)}
+      </div>
+    </div>
+    <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => { onChange(SAMPLE_GUEST); onBedrooms(3) }}><RotateCcw size={15} aria-hidden="true" /> Restablecer el ejemplo</Button>
+  </fieldset>
 }
 
 function Recipients({ campaignId, version, locked, onShow, onChanged }: { campaignId: number; version: number; locked: boolean; onShow: (recipient: CampaignRecipient) => void; onChanged: (audience: CampaignDetail['audience']) => void }) {
