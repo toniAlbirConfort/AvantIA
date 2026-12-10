@@ -1225,6 +1225,7 @@ def render(
     campaign: MailingCampaign, *, language: str, recipient: MailingRecipient | None = None,
     availability: dict[str, dict] | None = None, today: date | None = None,
     test: bool = False, sample_bedrooms: int | None = None, hosted_images: bool = False,
+    sample_guest: dict | None = None,
 ) -> dict:
     """The email as the guest would get it: subject, preheader, HTML and plain text.
 
@@ -1242,6 +1243,8 @@ def render(
     else:
         wanted = language
         guest = dict(SAMPLE_GUEST)
+        # The operator can change the example guest to see every variant of the email.
+        guest.update(sample_guest or {})
         if sample_bedrooms:
             guest["bedrooms"] = sample_bedrooms
         token = "ejemplo"

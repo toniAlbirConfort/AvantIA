@@ -933,3 +933,23 @@ def test_listed_personal_address_can_get_tests(client, data, monkeypatch):
     # Only that exact address: the rest of Gmail stays refused.
     assert client.post(url, json={**payload, "to": "otro@gmail.com"}).status_code == 400
     assert not [item for item in sent if item["to"] == "otro@gmail.com"]
+
+
+def test_example_guest_can_be_changed_to_see_each_variable(client):
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    content = {"es": {**campaign["content"]["es"],
+                      "body": "{alojamiento} | {ultima_estancia} | {estancias} | {mes_habitual}"},
+               "en": campaign["content"]["en"]}
+    url = f"/api/campaigns/{campaign['id']}/preview"
+    body = {"content": content, "offer": campaign["offer"], "language": "es"}
+    page = client.post(url, json={**body, "sample": {
+        "first_name": "Marta", "last_property_name": "Casa Azul",
+        "last_stay_start": "2024-03-10", "stays": 5, "months": [3, 7, 3, 13],
+    }}).json()["html"]
+    assert "Hola, Marta:" in page
+    assert "Casa Azul | marzo de 2024 | 5 | marzo y julio" in page
+    # Without a name or an apartment: the greeting and wording without them.
+    page = client.post(url, json={**body, "sample": {
+        "first_name": "", "last_property_name": "",
+    }}).json()["html"]
+    assert "Hola, Ana" not in page and "Apartamento de ejemplo" not in page

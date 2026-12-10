@@ -391,6 +391,24 @@ def preview_campaign(
         raise HTTPException(400, str(exc)) from exc
 
 
+class SampleGuestIn(BaseModel):
+    first_name: str | None = Field(default=None, max_length=120)
+    last_property_name: str | None = Field(default=None, max_length=150)
+    last_stay_start: date | None = None
+    stays: int | None = Field(default=None, ge=1, le=99)
+    months: list[int] | None = Field(default=None, max_length=12)
+
+    def model_dump(self, **kwargs) -> dict:
+        data = super().model_dump(**kwargs)
+        if "last_stay_start" in data:
+            data["last_stay_start"] = data["last_stay_start"].isoformat()
+        if "months" in data:
+            data["months"] = sorted({month for month in data["months"] if 1 <= month <= 12})
+        if data.get("last_property_name") == "":
+            data["property_name"] = ""  # No apartment: the email's generic wording.
+        return data
+
+
 class PreviewIn(BaseModel):
     """Unsaved changes, so the preview follows the editor before the operator saves."""
 
@@ -403,6 +421,11 @@ class PreviewIn(BaseModel):
     template: Template | None = None
     # Size of the apartment of the sample guest, to check the line of each size.
     sample_bedrooms: int | None = Field(default=None, ge=1, le=3)
+    # The example guest's own data, to check each variable (an empty name included).
+    sample: SampleGuestIn | None = None
+
+    def sample_guest(self) -> dict | None:
+        return self.sample.model_dump(exclude_none=True) if self.sample else None
 
 
 @router.post("/api/campaigns/{campaign_id}/preview")
@@ -428,7 +451,7 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
     try:
         return render(
             draft, language=payload.language, recipient=recipient, availability=availability,
-            sample_bedrooms=payload.sample_bedrooms,
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -462,7 +485,7 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
         email = render(
             draft, language=payload.language, recipient=recipient,
             availability=window_availability(db, draft.windows), test=True,
-            sample_bedrooms=payload.sample_bedrooms,
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -479,7 +502,8 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
         hosted = render(
             draft, language=payload.language, recipient=recipient,
             availability=window_availability(db, draft.windows), test=True,
-            sample_bedrooms=payload.sample_bedrooms, hosted_images=True,
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
+            hosted_images=True,
         )
         try:
             for address in addresses:
