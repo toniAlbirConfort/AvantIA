@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { api } from './api'
-import type { CampaignBrevoStats, CampaignOutcome, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
+import type { CampaignBrevoStats, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -112,10 +112,9 @@ function StatusBadge({ status }: { status: string }) {
 // What Brevo reported back through the webhook about the emails AvantIA sent.
 function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
   const { counts } = stats
-  const tests = Object.values(stats.test_events || {}).reduce((sum, value) => sum + value, 0)
-  const testLine = tests ? <p className="text-xs text-muted-foreground">Las pruebas enviadas al equipo han generado {integer.format(tests)} eventos; no cuentan en estos resultados.</p> : null
-  if (!stats.last_event_at || tests && !Object.values(counts).some(Boolean)) {
-    return <div className="grid gap-1"><p className="text-sm text-muted-foreground">Aún no hay resultados. Cuando se envíe la campaña, Brevo irá informando aquí de las entregas, aperturas, clics, bajas y rebotes.</p>{testLine}</div>
+  const testLine = stats.tests?.length ? <TestMessages items={stats.tests} /> : null
+  if (!stats.last_event_at) {
+    return <div className="grid gap-4"><p className="text-sm text-muted-foreground">Aún no hay resultados de clientes. Cuando se envíe la campaña, Brevo irá informando aquí de las entregas, aperturas, clics, bajas y rebotes.</p>{testLine}</div>
   }
   const rejected = counts.blocked + counts.invalid
   return <div className="grid gap-3">
@@ -128,6 +127,27 @@ function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
     <p className="text-xs text-muted-foreground">{integer.format(counts.hard_bounce)} rebotes definitivos y {integer.format(rejected)} direcciones bloqueadas o no válidas (ya no se les escribirá), {integer.format(counts.soft_bounce)} rebotes temporales. Último evento: {formatDate(stats.last_event_at, true)}. Etiqueta en Brevo: <code className="select-all font-mono">{stats.tag}</code>.</p>
     {testLine}
   </div>
+}
+
+// The test emails sent to the team, each with what Brevo reported: kept out of the results.
+function TestMessages({ items }: { items: CampaignTestMessage[] }) {
+  return <Card className="overflow-hidden p-0">
+    <div className="px-4 pt-4 pb-2">
+      <h3 className="text-sm font-semibold">Pruebas enviadas al equipo</h3>
+      <p className="text-xs text-muted-foreground">Lo que Brevo informó de cada prueba. No cuentan en los resultados de la campaña. La apertura solo se registra si el correo carga las imágenes.</p>
+    </div>
+    <div className="overflow-x-auto">
+      <Table className="min-w-[40rem]">
+        <TableHeader><TableRow><TableHead>Enviada</TableHead><TableHead>Para</TableHead><TableHead>Qué pasó</TableHead><TableHead>Enlace pulsado</TableHead></TableRow></TableHeader>
+        <TableBody>{items.map(item => <TableRow key={`${item.email}-${item.first_at}`}>
+          <TableCell className="whitespace-nowrap text-sm tabular-nums">{formatDate(item.first_at, true)}</TableCell>
+          <TableCell className="text-sm">{item.email}</TableCell>
+          <TableCell><span className="flex flex-wrap gap-1">{item.events.map(event => <Badge key={event} className={OUTCOME_TONES[event] || QUIET}>{OUTCOME_LABELS[event] || event}</Badge>)}</span></TableCell>
+          <TableCell className="max-w-72 text-sm">{item.links.length ? item.links.map(link => <span key={link} className="block truncate" title={link}>{link.replace(/^https?:\/\//, '')}</span>) : <span className="text-muted-foreground">—</span>}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </div>
+  </Card>
 }
 
 // Sending: AvantIA sends each guest's email through Brevo, in batches, from the worker.

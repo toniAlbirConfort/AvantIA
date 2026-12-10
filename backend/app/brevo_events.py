@@ -157,7 +157,9 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
     counts = {event: 0 for event in OUTCOMES}
     counts.update({event: count for event, count in rows if event in counts})
     last = db.scalar(
-        select(func.max(MailingEvent.occurred_at)).where(MailingEvent.campaign_id == campaign_id)
+        select(func.max(MailingEvent.occurred_at)).where(
+            MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(False)
+        )
     )
     tests = dict(db.execute(
         select(MailingEvent.event, func.count())
@@ -165,7 +167,30 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
         .group_by(MailingEvent.event)
     ).all())
     return {"counts": counts, "last_event_at": last, "tag": f"avantia-{campaign_id}",
-            "test_events": tests}
+            "test_events": tests, "tests": test_messages(db, campaign_id)}
+
+
+def test_messages(db: Session, campaign_id: int, limit: int = 20) -> list[dict]:
+    """Each test email sent to the team, newest first, with what Brevo reported of it."""
+    messages: dict[str, dict] = {}
+    for event in db.scalars(
+        select(MailingEvent)
+        .where(MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(True))
+        .order_by(MailingEvent.occurred_at)
+    ):
+        item = messages.setdefault(event.message_id or event.email, {
+            "email": event.email, "first_at": event.occurred_at, "last_at": event.occurred_at,
+            "events": [], "links": [],
+        })
+        item["last_at"] = event.occurred_at
+        if event.event not in item["events"]:
+            item["events"].append(event.event)
+        if event.url and event.url not in item["links"]:
+            item["links"].append(event.url)
+    ordered = sorted(messages.values(), key=lambda item: item["first_at"], reverse=True)
+    for item in ordered:
+        item["outcome"] = next((name for name in OUTCOMES if name in item["events"]), None)
+    return ordered[:limit]
 
 
 def recipient_outcomes(db: Session, recipient_ids: list[int]) -> dict[int, str]:
