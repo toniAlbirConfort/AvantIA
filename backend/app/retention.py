@@ -39,6 +39,8 @@ from January 2026 to December 2027 counts.
 Garages and parking spaces are extras, not stays: they never count towards stays, nights,
 amount, years or the latest stay, and a guest who only rented garages is not listed. The
 history still carries them, flagged ``is_garage``, so the view can show them on demand.
+Guests whose name, or any linked customer card, carries Avantio's "(NO USAR)" mark stay in
+the list flagged ``do_not_use``; campaigns never email them (app.campaigns).
 """
 
 from __future__ import annotations
@@ -56,7 +58,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics import SOLD_STATUSES, channel_of, is_parking
-from app.customers import fold, is_ota_email
+from app.customers import fold, is_do_not_use, is_ota_email
 from app.followups import followup_kind, followups_for, inquiry_state
 from app.models import Customer, PropertySnapshot, ReservationDetail
 from app.planning import consolidated_reservations, latest_source_batch
@@ -123,6 +125,7 @@ def _customer_index(db: Session) -> _CustomerIndex:
             "phones": {key for key in map(_phone_key, phones) if key},
             "words": _name_words(row.display_name),
             "registered_on": row.registered_on,
+            "do_not_use": is_do_not_use(row.display_name),
         }
         short = " ".join(part for part in (row.first_name, row.last_name) if part)
         for key in {fold(row.display_name), fold(short)} - {""}:
@@ -185,7 +188,10 @@ def _link(index: _CustomerIndex, key: str) -> dict:
     """
     found = {item["avantio_id"]: item for item in index.by_name.get(key, [])}
     if not found:
-        return {"match": "none", "customer": None, "candidates": 0, "records": 0}
+        return {
+            "match": "none", "customer": None, "candidates": 0, "records": 0,
+            "do_not_use": False,
+        }
     queue = list(found.values())
     while queue:
         current = queue.pop()
@@ -203,14 +209,16 @@ def _link(index: _CustomerIndex, key: str) -> dict:
         joined = [person for person in people if any(_same_person(record, item) for item in person)]
         merged = [record] + [item for person in joined for item in person]
         people = [person for person in people if person not in joined] + [merged]
+    # One record marked "no usar" is enough: the guest is not to be contacted.
+    do_not_use = any(item["do_not_use"] for item in found.values())
     if len(people) == 1:
         return {
             "match": "exact", "customer": _merge(people[0]),
-            "candidates": 1, "records": len(found),
+            "candidates": 1, "records": len(found), "do_not_use": do_not_use,
         }
     return {
         "match": "ambiguous", "customer": None,
-        "candidates": len(people), "records": len(found),
+        "candidates": len(people), "records": len(found), "do_not_use": do_not_use,
     }
 
 
@@ -465,6 +473,8 @@ def retention_view(
             "match": link["match"],
             "candidates": link["candidates"],
             "records": link["records"],
+            # The guest's name or a linked customer card says "no usar": never emailed.
+            "do_not_use": is_do_not_use(key) or link["do_not_use"],
             "target_bookings": [
                 {
                     "locator": row.locator, "start_date": row.start_date,

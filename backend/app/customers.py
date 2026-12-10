@@ -91,6 +91,16 @@ def fold(value: str) -> str:
     return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).split())
 
 
+# Avantio marks retired or duplicate customer cards by writing "(NO USAR)" in the name,
+# often misspelt: "NO USAR", "(no usar", "*NO USAR", "(NO USAR(".
+_DO_NOT_USE = re.compile(r"\bno\s+usar\b")
+
+
+def is_do_not_use(name: str | None) -> bool:
+    """True when a guest or customer name carries the "no usar" mark, however it is written."""
+    return bool(_DO_NOT_USE.search(fold(name or "")))
+
+
 def _luhn(digits: str) -> bool:
     total = 0
     for index, char in enumerate(reversed(digits)):
