@@ -54,7 +54,7 @@ from app.campaigns import (
 )
 from app.config import get_settings
 from app.db import get_db
-from app.integrations import internal_addresses, smtp_send_campaign_test
+from app.integrations import campaign_test_addresses, smtp_send_campaign_test
 from app.models import AuditEvent, MailingCampaign, MailingRecipient, User
 
 router = APIRouter()
@@ -471,11 +471,9 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
     if via == "brevo":
         # The same path as the real send, so Brevo's events of the test reach the webhook.
         try:
-            addresses = internal_addresses(payload.to)
+            addresses = campaign_test_addresses(payload.to)
         except RuntimeError as exc:
-            raise HTTPException(
-                400, "Las pruebas solo se envían a direcciones internas de la empresa"
-            ) from exc
+            raise HTTPException(400, str(exc)) from exc
         if not addresses:
             raise HTTPException(400, "Indica la dirección de prueba")
         hosted = render(
