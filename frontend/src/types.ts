@@ -289,6 +289,7 @@ export type CampaignDetail = {
   offer: CampaignOffer; windows: CampaignWindow[]; created_by: string | null; created_at: string; updated_at: string
   audience_built_at: string | null; audience: CampaignAudience; sender: string; test_to: string
   brevo: CampaignBrevoStats
+  apartments: { id: string; name: string; bedrooms: number | null }[]
   send: CampaignSendSummary
   languages: { code: CampaignLanguage; label: string }[]; fallback_language: CampaignLanguage
   variables: { name: string; label: string }[]; defaults: Record<CampaignLanguage, CampaignContentFields>

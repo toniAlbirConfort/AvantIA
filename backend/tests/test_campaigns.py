@@ -953,3 +953,18 @@ def test_example_guest_can_be_changed_to_see_each_variable(client):
         "first_name": "", "last_property_name": "",
     }}).json()["html"]
     assert "Hola, Ana" not in page and "Apartamento de ejemplo" not in page
+
+
+def test_example_guest_can_stay_in_one_of_our_apartments(client):
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    assert [item["name"] for item in campaign["apartments"]] == ["Casa P1", "Casa P2"]
+    url = f"/api/campaigns/{campaign['id']}/preview"
+    # 4-7 July: P1 is taken, P2 is free.
+    body = {"content": campaign["content"], "offer": campaign["offer"], "language": "es",
+            "windows": [{"start": "2026-07-04", "end": "2026-07-07"}]}
+    page = client.post(url, json={**body, "sample": {"last_property_id": "P2"}}).json()
+    assert "Casa P2" in page["html"] and page["windows"][0]["own_free"] is True
+    page = client.post(url, json={**body, "sample": {"last_property_id": "P1"}}).json()
+    assert "Casa P1" in page["html"] and not any(item["own_free"] for item in page["windows"])
+    unknown = client.post(url, json={**body, "sample": {"last_property_id": "G1"}})
+    assert unknown.status_code == 400  # A garage is not an apartment.

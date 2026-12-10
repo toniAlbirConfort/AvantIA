@@ -24,6 +24,7 @@ from app.brevo_mail import BrevoMailError, campaign_tags, send_email
 from app.campaign_send import SendError, assert_editable, pause, send_summary, start
 from app.campaign_windows import (
     WindowError,
+    apartments,
     suggest_windows,
     validate_windows,
     window_availability,
@@ -143,6 +144,7 @@ def _detail(db: Session, campaign: MailingCampaign) -> dict:
         "brevo": campaign_stats(db, campaign.id),
         "send": send_summary(db, campaign),
         "sender": sender(),
+        "apartments": apartments(db),
         "test_to": get_settings().campaign_test_to,
         "languages": [{"code": code, "label": LANGUAGE_NAMES[code]} for code in LANGUAGES],
         "fallback_language": FALLBACK_LANGUAGE,
@@ -393,6 +395,8 @@ def preview_campaign(
 
 class SampleGuestIn(BaseModel):
     first_name: str | None = Field(default=None, max_length=120)
+    # One of our apartments (its id), so its free dates show as in a real guest's email.
+    last_property_id: str | None = Field(default=None, max_length=40)
     last_property_name: str | None = Field(default=None, max_length=150)
     last_stay_start: date | None = None
     stays: int | None = Field(default=None, ge=1, le=99)
@@ -424,8 +428,20 @@ class PreviewIn(BaseModel):
     # The example guest's own data, to check each variable (an empty name included).
     sample: SampleGuestIn | None = None
 
-    def sample_guest(self) -> dict | None:
-        return self.sample.model_dump(exclude_none=True) if self.sample else None
+    def sample_guest(self, db: Session) -> dict | None:
+        if not self.sample:
+            return None
+        guest = self.sample.model_dump(exclude_none=True)
+        if guest.get("last_property_id"):
+            found = next(
+                (item for item in apartments(db) if item["id"] == guest["last_property_id"]),
+                None,
+            )
+            if found is None:
+                raise HTTPException(400, "Ese alojamiento no está entre los apartamentos")
+            guest["last_property_name"] = guest["property_name"] = found["name"]
+            guest["property_id"] = found["id"]
+        return guest
 
 
 @router.post("/api/campaigns/{campaign_id}/preview")
@@ -451,7 +467,7 @@ def preview_draft(campaign_id: int, payload: PreviewIn, db: Db, user: Operator) 
     try:
         return render(
             draft, language=payload.language, recipient=recipient, availability=availability,
-            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(db),
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -485,7 +501,7 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
         email = render(
             draft, language=payload.language, recipient=recipient,
             availability=window_availability(db, draft.windows), test=True,
-            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(db),
         )
     except CampaignError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -502,7 +518,7 @@ def send_test(campaign_id: int, payload: TestSendIn, db: Db, user: Operator) -> 
         hosted = render(
             draft, language=payload.language, recipient=recipient,
             availability=window_availability(db, draft.windows), test=True,
-            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(),
+            sample_bedrooms=payload.sample_bedrooms, sample_guest=payload.sample_guest(db),
             hosted_images=True,
         )
         try:

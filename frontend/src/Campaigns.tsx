@@ -34,11 +34,14 @@ const TEMPLATE_HINTS: Record<CampaignTemplate, string> = {
 }
 const RECIPIENTS_PAGE = 50
 // The example guest of the preview, editable to see each variable and variant of the email.
-type SampleGuest = { first_name: string; last_property_name: string; last_stay: string; stays: number; months: number[] }
-const SAMPLE_GUEST: SampleGuest = { first_name: 'Ana', last_property_name: 'Apartamento de ejemplo', last_stay: '2025-08', stays: 2, months: [7, 8] }
+// ``property`` is one of our apartments (its id), '' for none or SAMPLE_PROPERTY for the made-up one.
+type SampleGuest = { first_name: string; property: string; last_stay: string; stays: number; months: number[] }
+const SAMPLE_PROPERTY = 'ejemplo'
+const SAMPLE_GUEST: SampleGuest = { first_name: 'Ana', property: SAMPLE_PROPERTY, last_stay: '2025-08', stays: 2, months: [7, 8] }
 function sampleBody(sample: SampleGuest) {
+  const property = sample.property === SAMPLE_PROPERTY ? {} : sample.property ? { last_property_id: sample.property } : { last_property_name: '' }
   return {
-    first_name: sample.first_name.trim(), last_property_name: sample.last_property_name.trim(),
+    first_name: sample.first_name.trim(), ...property,
     last_stay_start: /^\d{4}-\d{2}$/.test(sample.last_stay) ? `${sample.last_stay}-01` : undefined,
     stays: sample.stays >= 1 && sample.stays <= 99 ? sample.stays : undefined, months: sample.months,
   }
@@ -597,7 +600,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
                 <Button type="button" size="sm" variant={plainText ? 'secondary' : 'ghost'} aria-pressed={plainText} onClick={() => setPlainText(true)}>Texto</Button>
               </div>
             </div>
-            {target.kind === 'sample' && <SampleGuestEditor sample={sample} bedrooms={sampleBedrooms} onChange={setSample} onBedrooms={setSampleBedrooms} />}
+            {target.kind === 'sample' && <SampleGuestEditor sample={sample} bedrooms={sampleBedrooms} apartments={campaign.apartments} onChange={setSample} onBedrooms={setSampleBedrooms} />}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="min-w-0 flex-1 text-xs text-muted-foreground">Elige un destinatario en la lista de abajo con «Ver email» para comprobar su versión personalizada.</p>
               <Button type="button" variant="outline" size="sm" disabled={!preview} onClick={openPreview}><ExternalLink size={15} aria-hidden="true" /> Abrir en otra pestaña</Button>
@@ -644,15 +647,27 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   </div>
 }
 
-function SampleGuestEditor({ sample, bedrooms, onChange, onBedrooms }: { sample: SampleGuest; bedrooms: number; onChange: (sample: SampleGuest) => void; onBedrooms: (bedrooms: number) => void }) {
+function SampleGuestEditor({ sample, bedrooms, apartments, onChange, onBedrooms }: { sample: SampleGuest; bedrooms: number; apartments: CampaignDetail['apartments']; onChange: (sample: SampleGuest) => void; onBedrooms: (bedrooms: number) => void }) {
   const set = (patch: Partial<SampleGuest>) => onChange({ ...sample, ...patch })
+  function chooseProperty(value: string) {
+    set({ property: value })
+    // A real apartment brings its size, so the line and the dates match it.
+    const size = apartments.find(item => item.id === value)?.bedrooms
+    if (size && size >= 1 && size <= 3) onBedrooms(size)
+  }
   const toggleMonth = (month: number) => set({ months: sample.months.includes(month) ? sample.months.filter(item => item !== month) : [...sample.months, month].sort((a, b) => a - b) })
   return <fieldset className="grid gap-3 rounded-md border border-border p-3">
     <legend className="px-1 text-xs font-semibold">Cliente de ejemplo</legend>
-    <p className="text-xs text-muted-foreground">Cambia sus datos para ver cada versión del email. Deja el nombre o el alojamiento vacíos para ver cómo queda sin ellos. {'{codigo}'} y {'{valida_hasta}'} salen de la oferta.</p>
+    <p className="text-xs text-muted-foreground">Cambia sus datos para ver cada versión del email. Deja el nombre vacío o elige «Sin alojamiento» para ver cómo queda sin ellos. Con uno de nuestros apartamentos, las fechas dicen si está libre. {'{codigo}'} y {'{valida_hasta}'} salen de la oferta.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="grid gap-1 text-xs font-medium">{'{nombre}'}<Input value={sample.first_name} maxLength={120} placeholder="Sin nombre" onChange={event => set({ first_name: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs font-medium">{'{alojamiento}'}<Input value={sample.last_property_name} maxLength={150} placeholder="Sin alojamiento" onChange={event => set({ last_property_name: event.target.value })} /></label>
+      <label className="grid gap-1 text-xs font-medium">{'{alojamiento}'}
+        <Select value={sample.property} onChange={event => chooseProperty(event.target.value)}>
+          <option value={SAMPLE_PROPERTY}>Apartamento de ejemplo</option>
+          <option value="">Sin alojamiento</option>
+          {apartments.map(item => <option key={item.id} value={item.id}>{item.name}{item.bedrooms ? ` · ${item.bedrooms} dorm.` : ''}</option>)}
+        </Select>
+      </label>
       <label className="grid gap-1 text-xs font-medium">{'{ultima_estancia}'}<Input type="month" value={sample.last_stay} onChange={event => set({ last_stay: event.target.value })} /></label>
       <label className="grid gap-1 text-xs font-medium">{'{estancias}'}<Input type="number" min={1} max={99} value={sample.stays} onChange={event => set({ stays: Number(event.target.value) })} /></label>
       <label className="grid gap-1 text-xs font-medium">Estuvo en
