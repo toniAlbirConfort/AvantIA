@@ -869,3 +869,14 @@ def test_brevo_mail_payload_and_errors(monkeypatch):
     with pytest.raises(brevo_mail.BrevoMailError) as key:
         brevo_mail.send_email(**kwargs)
     assert not key.value.permanent and "secret-key" not in str(key.value)
+
+
+def test_email_layout_holds_in_outlook(client):
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    html = client.post(f"/api/campaigns/{campaign['id']}/preview", json={
+        "content": campaign["content"], "offer": campaign["offer"], "language": "es",
+    }).json()["html"]
+    # A fixed 600px frame only Outlook reads, and a button painted by its table cell.
+    assert '<!--[if mso]><table role="presentation" width="600"' in html
+    assert html.count("<!--[if mso]>") == 2
+    assert 'bgcolor="#275A84"' in html and "padding:14px 28px\">" in html

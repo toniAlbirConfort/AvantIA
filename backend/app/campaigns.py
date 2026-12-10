@@ -1101,12 +1101,17 @@ def _layout(
         )
     button = ""
     if parts["cta_label"] and parts["cta_url"]:
+        # The colour and padding live on the cell: Outlook ignores the padding of a link,
+        # which left only the text on a coloured strip.
         button = (
             '<tr><td align="center" style="padding:20px 32px 8px">'
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td align="center" bgcolor="{accent}" style="background:{accent};'
+            'border-radius:6px;padding:14px 28px">'
             f'<a href="{html.escape(parts["cta_url"])}" target="_blank" '
-            f'style="display:inline-block;padding:14px 28px;background:{accent};'
-            f'border-radius:6px;{FONT}font-size:16px;font-weight:bold;color:#FFFFFF;'
-            f'text-decoration:none">{html.escape(parts["cta_label"])}</a></td></tr>'
+            f'style="display:inline-block;{FONT}font-size:16px;font-weight:bold;'
+            'line-height:20px;color:#FFFFFF;text-decoration:none">'
+            f'{html.escape(parts["cta_label"])}</a></td></tr></table></td></tr>'
         )
     badge = underline = ""
     headline_top = "24px"
@@ -1160,6 +1165,10 @@ def _layout(
         f"{html.escape(parts['preheader'])}</div>"
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         f'style="background:{look["page"]}"><tr><td align="center" style="padding:24px 12px">'
+        # Outlook for Windows ignores max-width: this fixed 600px frame, which only it reads,
+        # keeps the card as wide as the letterhead instead of the whole window.
+        '<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" '
+        'cellspacing="0" border="0"><tr><td><![endif]-->'
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
         f'style="width:100%;max-width:600px;background:{look["card"]};border-radius:10px;'
         'overflow:hidden">'
@@ -1183,7 +1192,8 @@ def _layout(
         f'{html.escape(chrome["reason"])}<br>'
         f'<a href="{html.escape(unsubscribe)}" target="_blank" style="color:{MUTED}">'
         f'{html.escape(chrome["unsubscribe"])}</a>{site_line}<br>{company}'
-        "</td></tr></table></td></tr></table></body></html>"
+        "</td></tr></table><!--[if mso]></td></tr></table><![endif]-->"
+        "</td></tr></table></body></html>"
     )
 
 
