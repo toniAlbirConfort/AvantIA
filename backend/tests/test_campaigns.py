@@ -830,6 +830,10 @@ def test_transactional_webhook_matches_by_message_id(client, data, monkeypatch):
     stats = client.get(f"/api/campaigns/{campaign['id']}").json()["brevo"]
     assert stats["counts"]["delivered"] == 1 and stats["counts"]["blocked"] == 1
     assert stats["counts"]["spam"] == 0 and stats["test_events"] == {"spam": 1}
+    # Each test email is listed apart, with its own events.
+    assert len(stats["tests"]) == 1
+    assert stats["tests"][0]["email"] == "toni@albirconfort.es"
+    assert stats["tests"][0]["events"] == ["spam"] and stats["tests"][0]["outcome"] == "spam"
 
 
 def test_brevo_mail_payload_and_errors(monkeypatch):
@@ -880,3 +884,30 @@ def test_email_layout_holds_in_outlook(client):
     assert '<!--[if mso]><table role="presentation" width="600"' in html
     assert html.count("<!--[if mso]>") == 2
     assert 'bgcolor="#275A84"' in html and "padding:14px 28px\">" in html
+
+
+def test_test_emails_are_listed_with_their_events(client, data):
+    from datetime import UTC, datetime
+
+    from app.models import MailingEvent
+
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+
+    def add(message, event, minute, url=None):
+        data.add(MailingEvent(
+            dedupe_key=f"{message}-{event}-{minute}", campaign_id=campaign["id"],
+            email="toni@albirconfort.es", event=event, url=url, test=True,
+            message_id=message, occurred_at=datetime(2026, 12, 10, 12, minute, tzinfo=UTC),
+        ))
+
+    add("<a>", "delivered", 0)
+    add("<a>", "opened", 4)
+    add("<b>", "delivered", 10)
+    add("<b>", "click", 11, "https://albirconfort-holidays.com/")
+    data.commit()
+    brevo = client.get(f"/api/campaigns/{campaign['id']}").json()["brevo"]
+    assert brevo["last_event_at"] is None  # Tests are not the campaign's results.
+    newest, oldest = brevo["tests"]
+    assert newest["events"] == ["delivered", "click"] and newest["outcome"] == "click"
+    assert newest["links"] == ["https://albirconfort-holidays.com/"]
+    assert oldest["outcome"] == "opened" and oldest["links"] == []
