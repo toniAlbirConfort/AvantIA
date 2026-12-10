@@ -13,8 +13,9 @@ Every guest linked to one customer card with their own email address is included
 whatever the Avantio "Newsletters" flag says (``email_opt_in``, kept in each
 recipient's data): the business counts them all as reachable. Every email carries an
 unsubscribe link, and addresses on the suppression list are never included, whatever
-Avantio says later. Each email recalls the guest's last stay: its month
-and its apartment.
+Avantio says later. A guest whose name, or any customer card linked to them, carries the
+Avantio "(NO USAR)" mark is never included either. Each email recalls the guest's last
+stay: its month and its apartment.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ LANGUAGE_ALIASES = {
 _ALIAS = {alias: code for code, aliases in LANGUAGE_ALIASES.items() for alias in aliases}
 
 EXCLUSION_REASONS = {
+    "do_not_use": "Marcado NO USAR",
     "no_match": "Sin ficha de cliente",
     "ambiguous": "Varias fichas con ese nombre",
     "no_email": "Sin email",
@@ -718,7 +720,9 @@ def build_audience(db: Session, campaign: MailingCampaign) -> None:
             stay for stay in item.get("history", [])
             if stay["status"] in SOLD_STATUSES and not stay["is_garage"]
         ]
-        if item["match"] == "none":
+        if item.get("do_not_use"):
+            reason = "do_not_use"
+        elif item["match"] == "none":
             reason = "no_match"
         elif item["match"] == "ambiguous":
             reason = "ambiguous"

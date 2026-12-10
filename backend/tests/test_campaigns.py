@@ -8,8 +8,9 @@ from sqlalchemy import func, select
 
 from app.auth import hasher
 from app.campaign_windows import escape_candidates, season_bounds, suggest_windows
-from app.campaigns import is_ota_email, normalize_language, render
+from app.campaigns import is_ota_email, normalize_language, render, view_filters
 from app.config import get_settings
+from app.customers import is_do_not_use
 from app.db import get_db
 from app.main import app
 from app.models import (
@@ -23,6 +24,7 @@ from app.models import (
     TariffHoliday,
     User,
 )
+from app.retention import retention_view
 
 FILTERS = {"target_year": 2026, "base_years": [2023, 2024, 2025]}
 TODAY = date(2025, 12, 1)
@@ -152,6 +154,48 @@ def test_create_campaign_freezes_audience_with_reasons(client, data):
     # Unknown languages get the English text.
     assert rows["Ola Nord"].language == "en"
     assert rows["Ola Nord"].language_raw == "Sueco"
+
+
+def test_do_not_use_mark_is_recognised_however_written():
+    for name in ("(NO USAR) Ana Gil", "( no usar) Ana", "*NO USAR Ana", "Ana (NO USAR(",
+                 "Ana Gil no usar)", "(Nó Usar) Ana"):
+        assert is_do_not_use(name), name
+    assert not is_do_not_use("Ana Gil")
+    assert not is_do_not_use("Nousar Gil")
+    assert not is_do_not_use(None)
+
+
+def test_guests_marked_do_not_use_never_get_the_campaign(client, data):
+    batch = data.scalar(select(ImportBatch.id).where(ImportBatch.checksum == "res"))
+    # The guest's own name carries the mark.
+    add_customer(data, "20", "(NO USAR) Pia", "Gil", email="pia@example.test")
+    add_reservation(data, batch, "N-1", "(NO USAR) Pia Gil", date(2025, 8, 1), date(2025, 8, 8))
+    # A clean name, but another card of the same person (same document) is marked.
+    add_customer(data, "21", "Iva", "Lis", email="iva@example.test", document_number="X1234567")
+    add_customer(data, "22", "(no usar) Iva", "Lis", email="iva@example.test",
+                 document_number="X1234567")
+    add_reservation(data, batch, "N-2", "Iva Lis", date(2025, 8, 1), date(2025, 8, 8))
+    data.commit()
+
+    body = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    reasons = {item["reason"]: item["count"] for item in body["audience"]["reasons"]}
+    assert reasons["do_not_use"] == 2
+    assert body["audience"]["included"] == 5  # the same guests as without them
+    rows = {row.display_name: row for row in data.scalars(select(MailingRecipient))}
+    for name in ("(NO USAR) Pia Gil", "Iva Lis"):
+        assert rows[name].status == "excluded"
+        assert rows[name].exclusion_reason == "do_not_use"
+    # It is not a manual exclusion: the operator cannot include them again.
+    assert client.patch(
+        f"/api/campaigns/{body['id']}/recipients/{rows['Iva Lis'].id}", json={"excluded": False}
+    ).status_code == 400
+    # The retention list still shows them, flagged.
+    flags = {
+        item["display_name"]: item["do_not_use"]
+        for item in retention_view(data, **view_filters(FILTERS), limit=100, today=TODAY)["items"]
+    }
+    assert flags["(NO USAR) Pia Gil"] and flags["Iva Lis"]
+    assert not flags["Ana García"]
 
 
 def test_min_stays_is_the_operators_choice(client):
