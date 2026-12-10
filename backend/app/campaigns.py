@@ -68,7 +68,6 @@ EXCLUSION_REASONS = {
 }
 VARIABLES = {
     "nombre": "Nombre del huésped (vacío si no consta)",
-    "alojamiento": "Alojamiento de la última estancia",
     "ultima_estancia": "Mes y año de la última estancia",
     "estancias": "Número de estancias",
     "mes_habitual": "Meses en que suele venir",
@@ -217,7 +216,7 @@ DEFAULT_CONTENT = {
         "subject": "Albir te espera: aún quedan fechas libres para ti",
         "preheader": "Hemos mirado las fechas que suelen encajar contigo y todavía hay sitio.",
         "headline": "¿Volvemos a verte en Albir?",
-        "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia} y nos haría "
+        "body": "Nos encantó recibirte en nuestros apartamentos en {ultima_estancia} y nos haría "
                 "mucha ilusión volver a verte.\n\n"
                 "Hemos revisado nuestro calendario y todavía quedan fechas libres que pueden "
                 "encajar con tus vacaciones. Te dejamos abajo las que mejor te pueden venir.\n\n"
@@ -230,7 +229,7 @@ DEFAULT_CONTENT = {
         "subject": "Albir is waiting: there are still free dates for you",
         "preheader": "We have checked the dates that usually suit you, and there is still room.",
         "headline": "Shall we see you again in Albir?",
-        "body": "We loved having you at {alojamiento} in {ultima_estancia}, and it would be "
+        "body": "We loved having you in our apartments in {ultima_estancia}, and it would be "
                 "wonderful to welcome you back.\n\n"
                 "We have checked our calendar and there are still free dates that may suit "
                 "your holidays. You will find the best ones for you below.\n\n"
@@ -244,8 +243,8 @@ DEFAULT_CONTENT = {
         "preheader": "Nous avons regardé les dates qui vous conviennent d’habitude : il reste "
                      "de la place.",
         "headline": "Et si nous vous revoyions à Albir ?",
-        "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia} "
-                "et serions heureux de vous recevoir à nouveau.\n\n"
+        "body": "Nous avons été ravis de vous accueillir dans nos appartements en "
+                "{ultima_estancia} et serions heureux de vous recevoir à nouveau.\n\n"
                 "Nous avons consulté notre calendrier et il reste des dates libres qui "
                 "pourraient correspondre à vos vacances. Vous trouverez ci-dessous celles qui "
                 "vous conviendraient le mieux.\n\n"
@@ -259,7 +258,7 @@ DEFAULT_CONTENT = {
         "preheader": "Wir haben die Termine geprüft, die Ihnen sonst gut passen – es ist "
                      "noch Platz.",
         "headline": "Sehen wir uns wieder in Albir?",
-        "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
+        "body": "Es war uns eine Freude, Sie im {ultima_estancia} in unseren Apartments zu Gast "
                 "zu haben, und wir würden Sie gerne wieder begrüßen.\n\n"
                 "Wir haben in unseren Kalender geschaut: Es gibt noch freie Termine, die zu "
                 "Ihrem Urlaub passen könnten. Unten finden Sie die, die am besten zu Ihnen "
@@ -274,7 +273,7 @@ DEFAULT_CONTENT = {
         "preheader": "We hebben gekeken naar de data die u meestal goed uitkomen, en er is "
                      "nog plaats.",
         "headline": "Zien we u terug in Albir?",
-        "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. We "
+        "body": "Wat fijn dat u in {ultima_estancia} in onze appartementen verbleef. We "
                 "zouden u graag opnieuw verwelkomen.\n\n"
                 "We hebben onze agenda bekeken en er zijn nog vrije data die bij uw vakantie "
                 "kunnen passen. Hieronder vindt u de data die u het best uitkomen.\n\n"
@@ -287,7 +286,7 @@ DEFAULT_CONTENT = {
         "subject": "Albir venter på deg: det er fortsatt ledige datoer",
         "preheader": "Vi har sjekket datoene som pleier å passe deg, og det er fortsatt plass.",
         "headline": "Ses vi igjen i Albir?",
-        "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}, og vi "
+        "body": "Det var en glede å ha deg i leilighetene våre i {ultima_estancia}, og vi "
                 "vil gjerne ønske deg velkommen tilbake.\n\n"
                 "Vi har sjekket kalenderen vår, og det er fortsatt ledige datoer som kan passe "
                 "ferien din. Nedenfor finner du de som passer deg best.\n\n"
@@ -306,7 +305,7 @@ ESCAPE_CONTENT = {
                      "o unos días de sol.",
         "badge": "☀️ Albir se disfruta al 100 %",
         "headline": "Un poco de Albir, cuando te apetezca",
-        "body": "Nos encantó recibirte en {alojamiento} en {ultima_estancia}. Como ya nos "
+        "body": "Nos encantó recibirte en nuestros apartamentos en {ultima_estancia}. Como ya nos "
                 "conoces, queremos que seas de los primeros en saberlo: este invierno puedes "
                 "volver a Albir en formato escapada, desde 3 noches.",
         "offer": "Escapadas desde 3 noches",
@@ -318,7 +317,7 @@ ESCAPE_CONTENT = {
                      "sun.",
         "badge": "☀️ Albir, always 100% enjoyable",
         "headline": "A little Albir, whenever you fancy it",
-        "body": "We loved having you at {alojamiento} in {ultima_estancia}. As you already "
+        "body": "We loved having you in our apartments in {ultima_estancia}. As you already "
                 "know us, we wanted you to be among the first to hear: this winter you can "
                 "come back to Albir for a short break, from 3 nights.",
         "offer": "Short breaks from 3 nights",
@@ -330,8 +329,9 @@ ESCAPE_CONTENT = {
                      "ou quelques jours de soleil.",
         "badge": "☀️ Albir, un plaisir à 100 %",
         "headline": "Un peu d’Albir, quand vous en avez envie",
-        "body": "Nous avons été ravis de vous accueillir à {alojamiento} en {ultima_estancia}. "
-                "Comme vous nous connaissez déjà, nous tenions à ce que vous soyez parmi les "
+        "body": "Nous avons été ravis de vous accueillir dans nos appartements en "
+                "{ultima_estancia}. Comme vous nous connaissez déjà, nous tenions à ce que vous "
+                "soyez parmi les "
                 "premiers informés : cet hiver, vous pouvez revenir à Albir pour un court "
                 "séjour, à partir de 3 nuits.",
         "offer": "Courts séjours à partir de 3 nuits",
@@ -343,7 +343,7 @@ ESCAPE_CONTENT = {
                      "Tage Wintersonne.",
         "badge": "☀️ Albir – immer 100 % Genuss",
         "headline": "Ein bisschen Albir, wann immer Sie möchten",
-        "body": "Es war uns eine Freude, Sie im {ultima_estancia} in {alojamiento} zu Gast "
+        "body": "Es war uns eine Freude, Sie im {ultima_estancia} in unseren Apartments zu Gast "
                 "zu haben. Weil Sie uns schon kennen, sollen Sie es als Erste erfahren: "
                 "Diesen Winter können Sie Albir auch als Kurzurlaub genießen, ab 3 "
                 "Nächten.",
@@ -356,7 +356,7 @@ ESCAPE_CONTENT = {
                      "winterzon.",
         "badge": "☀️ Albir, altijd 100 % genieten",
         "headline": "Een beetje Albir, wanneer het u uitkomt",
-        "body": "Wat fijn dat u in {ultima_estancia} bij ons verbleef in {alojamiento}. Omdat "
+        "body": "Wat fijn dat u in {ultima_estancia} in onze appartementen verbleef. Omdat "
                 "u ons al kent, willen we dat u het als een van de eersten hoort: deze winter "
                 "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.",
         "offer": "Korte breaks vanaf 3 nachten",
@@ -368,7 +368,7 @@ ESCAPE_CONTENT = {
                      "vintersol.",
         "badge": "☀️ Albir, alltid 100 % nytelse",
         "headline": "Litt Albir, når det passer deg",
-        "body": "Det var en glede å ha deg hos oss i {alojamiento} i {ultima_estancia}. Siden "
+        "body": "Det var en glede å ha deg i leilighetene våre i {ultima_estancia}. Siden "
                 "du allerede kjenner oss, vil vi at du skal være blant de første som får "
                 "vite det: denne vinteren kan du komme tilbake til Albir på kortferie, fra "
                 "3 netter.",
@@ -384,8 +384,8 @@ ESCAPE_POSTCARD_CONTENT = {
                      "días para desconectar.",
         "badge": "☀️ Escapada · desde 3 noches",
         "headline": "El invierno se lleva mejor con sol",
-        "body": "Seguro que aún te acuerdas de {alojamiento} en {ultima_estancia}. Este invierno "
-                "puedes volver unos días: un paseo por la playa, una comida al sol y "
+        "body": "Seguro que aún te acuerdas de tu estancia con nosotros en {ultima_estancia}. "
+                "Este invierno puedes volver unos días: un paseo por la playa, una comida al sol y "
                 "desconectar sin prisas, desde 3 noches.",
         "offer": "Escapadas de invierno desde 3 noches",
         "cta_label": "Elegir mis fechas",
@@ -396,8 +396,9 @@ ESCAPE_POSTCARD_CONTENT = {
                      "few days to unwind.",
         "badge": "☀️ Short break · from 3 nights",
         "headline": "Winter is better with sunshine",
-        "body": "We are sure you still remember {alojamiento} in {ultima_estancia}. This winter "
-                "you can come back for a few days: a walk on the beach, lunch in the sun and "
+        "body": "We are sure you still remember your stay with us in {ultima_estancia}. "
+                "This winter you can come back for a few days: a walk on the beach, lunch in the "
+                "sun and "
                 "time to unwind at your own pace, from 3 nights.",
         "offer": "Winter short breaks from 3 nights",
         "cta_label": "Choose my dates",
@@ -408,8 +409,9 @@ ESCAPE_POSTCARD_CONTENT = {
                      "au soleil et quelques jours pour décompresser.",
         "badge": "☀️ Court séjour · dès 3 nuits",
         "headline": "L’hiver se vit mieux au soleil",
-        "body": "Vous vous souvenez sûrement de {alojamiento} en {ultima_estancia}. Cet hiver, "
-                "vous pouvez revenir quelques jours : une balade sur la plage, un déjeuner au "
+        "body": "Vous vous souvenez sûrement de votre séjour chez nous en {ultima_estancia}. "
+                "Cet hiver, vous pouvez revenir quelques jours : une balade sur la plage, un "
+                "déjeuner au "
                 "soleil et le temps de décompresser sans vous presser, à partir de 3 nuits.",
         "offer": "Courts séjours d’hiver à partir de 3 nuits",
         "cta_label": "Choisir mes dates",
@@ -420,8 +422,9 @@ ESCAPE_POSTCARD_CONTENT = {
                      "der Sonne und ein paar Tage zum Abschalten.",
         "badge": "☀️ Kurzurlaub · ab 3 Nächten",
         "headline": "Mit Sonne ist der Winter schöner",
-        "body": "Sicher erinnern Sie sich noch an {alojamiento} im {ultima_estancia}. Diesen "
-                "Winter können Sie für ein paar Tage zurückkommen: ein Spaziergang am Strand, "
+        "body": "Sicher erinnern Sie sich noch an Ihren Aufenthalt bei uns im "
+                "{ultima_estancia}. Diesen Winter können Sie für ein paar Tage zurückkommen: ein "
+                "Spaziergang am Strand, "
                 "ein Mittagessen in der Sonne und in aller Ruhe abschalten, ab 3 Nächten.",
         "offer": "Winter-Kurzurlaub ab 3 Nächten",
         "cta_label": "Meine Termine wählen",
@@ -432,8 +435,9 @@ ESCAPE_POSTCARD_CONTENT = {
                      "een paar dagen ontspannen.",
         "badge": "☀️ Korte break · vanaf 3 nachten",
         "headline": "De winter is fijner met zon",
-        "body": "U herinnert zich vast nog {alojamiento} in {ultima_estancia}. Deze winter kunt "
-                "u een paar dagen terugkomen: een wandeling over het strand, lunchen in de zon "
+        "body": "U herinnert zich vast nog uw verblijf bij ons in {ultima_estancia}. "
+                "Deze winter kunt u een paar dagen terugkomen: een wandeling over het strand, "
+                "lunchen in de zon "
                 "en rustig ontspannen, vanaf 3 nachten.",
         "offer": "Winterbreaks vanaf 3 nachten",
         "cta_label": "Mijn data kiezen",
@@ -444,7 +448,7 @@ ESCAPE_POSTCARD_CONTENT = {
                      "med ro.",
         "badge": "☀️ Kortferie · fra 3 netter",
         "headline": "Vinteren er bedre med sol",
-        "body": "Du husker sikkert {alojamiento} i {ultima_estancia}. I vinter kan du komme "
+        "body": "Du husker sikkert oppholdet hos oss i {ultima_estancia}. I vinter kan du komme "
                 "tilbake noen dager: en tur langs stranden, lunsj i solen og tid til å senke "
                 "skuldrene, fra 3 netter.",
         "offer": "Vinterkortferie fra 3 netter",
@@ -939,6 +943,7 @@ def _values(campaign: MailingCampaign, language: str, guest: dict) -> dict[str, 
     offer = campaign.offer or {}
     return {
         "nombre": guest.get("first_name") or "",
+        # No longer offered in the editor: kept so texts saved with it still render.
         "alojamiento": _last_property(guest) or CHROME[language]["property"],
         "ultima_estancia": _month_year(language, guest.get("last_stay_start")),
         "estancias": str(guest.get("stays") or ""),

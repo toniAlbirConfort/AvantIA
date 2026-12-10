@@ -658,10 +658,10 @@ function SampleGuestEditor({ sample, bedrooms, apartments, onChange, onBedrooms 
   const toggleMonth = (month: number) => set({ months: sample.months.includes(month) ? sample.months.filter(item => item !== month) : [...sample.months, month].sort((a, b) => a - b) })
   return <fieldset className="grid gap-3 rounded-md border border-border p-3">
     <legend className="px-1 text-xs font-semibold">Cliente de ejemplo</legend>
-    <p className="text-xs text-muted-foreground">Cambia sus datos para ver cada versión del email. Deja el nombre vacío o elige «Sin alojamiento» para ver cómo queda sin ellos. Con uno de nuestros apartamentos, las fechas dicen si está libre. {'{codigo}'} y {'{valida_hasta}'} salen de la oferta.</p>
+    <p className="text-xs text-muted-foreground">Cambia sus datos para ver cada versión del email. Deja el nombre vacío para ver cómo queda sin él. El apartamento no se nombra en el texto: decide la frase de dormitorios y si las fechas dicen que está libre. {'{codigo}'} y {'{valida_hasta}'} salen de la oferta.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="grid gap-1 text-xs font-medium">{'{nombre}'}<Input value={sample.first_name} maxLength={120} placeholder="Sin nombre" onChange={event => set({ first_name: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs font-medium">{'{alojamiento}'}
+      <label className="grid gap-1 text-xs font-medium">Apartamento de su última estancia
         <Select value={sample.property} onChange={event => chooseProperty(event.target.value)}>
           <option value={SAMPLE_PROPERTY}>Apartamento de ejemplo</option>
           <option value="">Sin alojamiento</option>

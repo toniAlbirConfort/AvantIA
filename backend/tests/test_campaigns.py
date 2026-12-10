@@ -197,7 +197,7 @@ def test_preview_is_personalised_and_escaped(client, data):
     assert preview["language"] == "es"
     assert preview["to"] == "ana@example.test"
     assert "Hola, Ana:" in preview["html"]
-    assert "recibirte en Casa P2 en agosto de 2025" in preview["text"]
+    assert "recibirte en nuestros apartamentos en agosto de 2025" in preview["text"]
     # Availability campaigns carry no discount unless the operator adds one.
     assert campaign["offer"]["code"] == ""
     assert "Tu ventaja exclusiva" not in preview["html"]
@@ -965,6 +965,18 @@ def test_example_guest_can_stay_in_one_of_our_apartments(client):
     page = client.post(url, json={**body, "sample": {"last_property_id": "P2"}}).json()
     assert "Casa P2" in page["html"] and page["windows"][0]["own_free"] is True
     page = client.post(url, json={**body, "sample": {"last_property_id": "P1"}}).json()
-    assert "Casa P1" in page["html"] and not any(item["own_free"] for item in page["windows"])
+    assert not any(item["own_free"] for item in page["windows"])
     unknown = client.post(url, json={**body, "sample": {"last_property_id": "G1"}})
     assert unknown.status_code == 400  # A garage is not an apartment.
+
+
+def test_proposed_texts_do_not_name_the_apartment():
+    from app.campaigns import TEMPLATES, VARIABLES
+
+    assert "alojamiento" not in VARIABLES
+    for template in TEMPLATES.values():
+        for fields in template["content"].values():
+            assert "{alojamiento}" not in "".join(fields.values())
+    assert "recibirte en nuestros apartamentos en {ultima_estancia}" in (
+        TEMPLATES["escape"]["content"]["es"]["body"]
+    )
