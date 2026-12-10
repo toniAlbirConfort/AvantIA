@@ -939,10 +939,23 @@ def _last_property(guest: dict) -> str | None:
     return guest.get("last_property_name") or guest.get("property_name")
 
 
+_NAME_PART = re.compile(r"([^\W\d_]+)")
+
+
+def proper_name(name: str | None) -> str:
+    """A first name as it is written, not as Avantio stores it: VLADIMIR → Vladimir,
+    MARIA JOSÉ → Maria José, JEAN-PIERRE → Jean-Pierre, O'NEIL → O'Neil. A name already
+    written in mixed case (McDonald, DeAnn) is kept as it is."""
+    name = " ".join((name or "").split())
+    if not name or (not name.isupper() and not name.islower()):
+        return name
+    return _NAME_PART.sub(lambda match: match.group(1).capitalize(), name.lower())
+
+
 def _values(campaign: MailingCampaign, language: str, guest: dict) -> dict[str, str]:
     offer = campaign.offer or {}
     return {
-        "nombre": guest.get("first_name") or "",
+        "nombre": proper_name(guest.get("first_name")),
         # No longer offered in the editor: kept so texts saved with it still render.
         "alojamiento": _last_property(guest) or CHROME[language]["property"],
         "ultima_estancia": _month_year(language, guest.get("last_stay_start")),

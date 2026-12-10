@@ -980,3 +980,23 @@ def test_proposed_texts_do_not_name_the_apartment():
     assert "recibirte en nuestros apartamentos en {ultima_estancia}" in (
         TEMPLATES["escape"]["content"]["es"]["body"]
     )
+
+
+def test_names_in_capitals_are_written_as_names(client):
+    from app.campaigns import proper_name
+
+    assert proper_name("VLADIMIR") == "Vladimir"
+    assert proper_name("MARIA JOSÉ") == "Maria José"
+    assert proper_name("JEAN-PIERRE") == "Jean-Pierre"
+    assert proper_name("O'NEIL") == "O'Neil"
+    assert proper_name("ØYVIND") == "Øyvind"
+    assert proper_name("ana") == "Ana"
+    assert proper_name("McDonald") == "McDonald"  # Already written by hand: kept.
+    assert proper_name(None) == ""
+
+    campaign = client.post("/api/campaigns", json={"filters": FILTERS}).json()
+    page = client.post(f"/api/campaigns/{campaign['id']}/preview", json={
+        "content": campaign["content"], "offer": campaign["offer"], "language": "en",
+        "sample": {"first_name": "VLADIMIR"},
+    }).json()
+    assert "Dear Vladimir," in page["text"] and "VLADIMIR" not in page["html"]
