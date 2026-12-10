@@ -90,6 +90,15 @@ def _rentable_units(db: Session) -> dict[str, str]:
     }
 
 
+def apartments(db: Session) -> list[dict]:
+    """Our apartments, by name, with their bedrooms when known: for the example guest."""
+    sizes = property_bedrooms(db)
+    return [
+        {"id": property_id, "name": name, "bedrooms": sizes.get(property_id)}
+        for property_id, name in sorted(_rentable_units(db).items(), key=lambda item: item[1])
+    ]
+
+
 # The bedrooms are in the name of the tariff group: "AVENIDA 3 dormitorios",
 # "AVENIDA 2 dorm / Golf II -2112-".
 BEDROOMS_RE = re.compile(r"(\d+)\s*(?:dorm|habitac|bedroom)")
