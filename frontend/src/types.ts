@@ -230,7 +230,7 @@ export type RetentionStay = {
 export type RetentionResponse = {
   items: RetentionGuest[]; total: number; offset: number; limit: number; has_snapshot: boolean
   target_year: number; base_years: number[]; channels: string[]
-  summary: { guests: number; linked: number; with_email: number; opt_in: number; open_inquiries: number; dismissed_inquiries: number; lapsed_inquiries: number; owner_cancelled: number; household: number }
+  summary: { guests: number; linked: number; with_email: number; opt_in: number; open_inquiries: number; dismissed_inquiries: number; lapsed_inquiries: number; owner_cancelled: number; household: number; season_records: number }
   years_available: { year: number; reservations: number }[]
   months: [number, number] | null
 }
