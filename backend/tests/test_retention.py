@@ -105,6 +105,7 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert result["summary"] == {
         "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
         "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
+        "household": 0,
     }
 
 
@@ -358,6 +359,51 @@ def test_declined_requests_and_owner_cancellations_hide_the_guest(db):
     later = retention_view(db, target_year=TARGET + 1, today=TODAY)
     assert {"lea mora", "max roig"} <= {item["key"] for item in later["items"]}
     assert "noa vidal" not in {item["key"] for item in later["items"]}
+
+
+def test_a_household_books_under_any_of_its_names(db):
+    stays(
+        db,
+        # Ana's partner booked this year with the couple's email.
+        ("Ana Ruiz", date(2025, 6, 1), "paid", "Albir Confort"),  # L-0
+        ("Pedro Gil", date(TARGET, 7, 1), "confirmed", "Albir Confort"),  # L-1
+        # Jo's daughter asked for this year from the same customer record.
+        ("Jo Lund", date(2024, 6, 1), "paid", "Albir Confort"),  # L-2
+        ("Kim Lund", date(TARGET, 9, 1), "inquiry", "Albir Confort", date(TARGET, 8, 1)),  # L-3
+        # A group organiser's email joins nobody: four names used it.
+        ("Bea Uno", date(2025, 6, 1), "paid", "Albir Confort"),  # L-4
+        ("Carl Dos", date(2025, 6, 1), "paid", "Albir Confort"),  # L-5
+        ("Dan Tres", date(2025, 6, 1), "paid", "Albir Confort"),  # L-6
+        ("Fin Cinco", date(TARGET, 6, 1), "paid", "Albir Confort"),  # L-7
+        # Booking relays every reservation through its own addresses.
+        ("Hal Berg", date(2025, 6, 1), "paid", "Booking.com"),  # L-8
+        ("Ivo Berg", date(TARGET, 6, 1), "paid", "Booking.com"),  # L-9
+        # Lia's partner only cancelled: she is still one to win back.
+        ("Lia Mas", date(2025, 6, 1), "paid", "Albir Confort"),  # L-10
+        ("Max Mas", date(TARGET, 6, 1), "cancelled", "Albir Confort"),  # L-11
+    )
+    email = {0: "casa@example.test", 1: "casa@example.test", 4: "grupo@example.test",
+             5: "grupo@example.test", 6: "grupo@example.test", 7: "grupo@example.test",
+             8: "hal.123@guest.booking.com", 9: "hal.123@guest.booking.com",
+             10: "mas@example.test", 11: "mas@example.test"}
+    db.add_all([
+        ReservationDetail(locator=f"L-{index}", customer_email=value)
+        for index, value in email.items()
+    ] + [
+        ReservationDetail(locator="L-2", customer_avantio_id="77"),
+        ReservationDetail(locator="L-3", customer_avantio_id="77"),
+    ])
+    db.commit()
+
+    result = retention_view(db, target_year=TARGET, today=TODAY)
+    assert {item["key"] for item in result["items"]} == {
+        "bea uno", "carl dos", "dan tres", "hal berg", "lia mas",
+    }
+    assert result["summary"]["household"] == 2  # Ana and Jo
+
+    # The next year Pedro's stay is history: Ana is back on the list.
+    later = retention_view(db, target_year=TARGET + 1, today=TODAY)
+    assert "ana ruiz" in {item["key"] for item in later["items"]}
 
 
 def test_requests_outside_the_month_range_are_listed(asked):
