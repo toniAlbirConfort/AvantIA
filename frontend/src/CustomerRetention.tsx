@@ -286,6 +286,8 @@ export function CustomerRetention({ onImport, onCampaign }: { onImport: () => vo
 
     {data && data.has_snapshot && baseYears.length > 0 && data.summary.household > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">Tampoco se muestran {guestCount(data.summary.household)} con alguien de su hogar (mismo e-mail o ficha de cliente) que ya reservó o pidió información para {periodFor(requested.from, requested.to, requested.target)} a otro nombre.</p>}
 
+    {data && data.has_snapshot && baseYears.length > 0 && data.summary.season_records > 0 && <p role="status" className="-mt-2 text-sm text-muted-foreground">Como la temporada cruza de año, tampoco se muestran {guestCount(data.summary.season_records)} con alguna reserva o petición, en cualquier estado, en {requested.target} o {requested.target + 1}.</p>}
+
     {loading && !data && <div className="grid gap-2" role="status" aria-label="Cargando clientes a recuperar">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-20 w-full rounded-md" />)}</div>}
 
     {data && !data.has_snapshot && <Card className="grid justify-items-center gap-3 px-5 py-12 text-center">

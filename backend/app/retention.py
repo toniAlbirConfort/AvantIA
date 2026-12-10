@@ -30,6 +30,12 @@ A month range that wraps over the new year (December-January) is one season: the
 year 2026 means December 2026 to January 2027, and every reference year counts its own
 winter the same way (see ``season_year``).
 
+Such a season reaches into the next year, so it is stricter: any reservation of the guest
+or their household, in any status (cancelled, request, abandoned cart...), arriving in the
+target year or the next one leaves the guest out. Someone who talked to us about those
+dates in any way is no one to send a win-back email. With December-January 2026, any record
+from January 2026 to December 2027 counts.
+
 Garages and parking spaces are extras, not stays: they never count towards stays, nights,
 amount, years or the latest stay, and a guest who only rented garages is not listed. The
 history still carries them, flagged ``is_garage``, so the view can show them on demand.
@@ -303,7 +309,7 @@ def retention_view(
         "summary": {
             "guests": 0, "linked": 0, "with_email": 0, "opt_in": 0, "open_inquiries": 0,
             "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
-            "household": 0,
+            "household": 0, "season_records": 0,
         },
         "years_available": [],
         "months": None if months is None else [month_from, month_to],
@@ -331,11 +337,17 @@ def retention_view(
     def season(day: date) -> int:
         return season_year(day, month_from, month_to)
 
+    # A season over the new year: any record in the target year or the next one counts.
+    wraps = bool(month_from and month_to and month_from > month_to)
+    season_records: set[str] = set()
+
     reservations = list(consolidated_reservations(db, batch).values())
     for row in reservations:
         key = fold(row.display_name)
         if not key or key in PLACEHOLDER_NAMES:
             continue
+        if wraps and row.start_date.year in (target, target + 1):
+            season_records.add(key)
         active = row.status in ACTIVE_STATUSES
         if (row.status == "inquiry" or row.status in DECLINED_STATUSES) and (
             (season(row.start_date) == target and in_months(row.start_date))
@@ -432,6 +444,9 @@ def retention_view(
         if household & returning or household & hidden_by.keys():
             hidden["household"] += 1
             continue
+        if key in season_records or household & season_records:
+            hidden["season_records"] += 1
+            continue
         latest = max(rows, key=lambda row: row.start_date)
         main_property = _mode([row.property_id for row in rows])
         items.append({
@@ -511,6 +526,7 @@ def retention_view(
             "lapsed_inquiries": hidden["lapsed"],
             "owner_cancelled": hidden["owner_cancelled"],
             "household": hidden["household"],
+            "season_records": hidden["season_records"],
         },
         "years_available": [
             {"year": year, "reservations": count} for year, count in sorted(per_year.items())

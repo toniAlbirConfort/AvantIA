@@ -105,7 +105,7 @@ def test_lists_past_guests_without_a_booking_this_year(data):
     assert result["summary"] == {
         "guests": 3, "linked": 1, "with_email": 1, "opt_in": 1, "open_inquiries": 0,
         "dismissed_inquiries": 0, "lapsed_inquiries": 0, "owner_cancelled": 0,
-        "household": 0,
+        "household": 0, "season_records": 0,
     }
 
 
@@ -481,22 +481,41 @@ def test_month_range_over_the_new_year_is_one_season(db):
     assert season_year(date(2027, 1, 5), None, None) == 2027
     stays(
         db,
-        # Winter 2025-26 (January 2026) and winter 2023-24: to win back for winter 2026-27.
-        ("Ana Invierno", date(2026, 1, 5), "paid", "Albir Confort"),
-        ("Ana Invierno", date(2023, 12, 5), "paid", "Albir Confort"),
+        # Winters 2023-24 and 2024-25, nothing since: to win back for winter 2026-27.
+        ("Ana Invierno", date(2023, 12, 5), "paid", "Albir Confort"),  # L-0
+        ("Ana Invierno", date(2024, 12, 5), "paid", "Albir Confort"),  # L-1
         # Already booked January 2027: back for winter 2026-27.
-        ("Luis Enero", date(2025, 12, 5), "paid", "Albir Confort"),
-        ("Luis Enero", date(2027, 1, 5), "confirmed", "Albir Confort", date(2026, 11, 2)),
-        # January 2025 belongs to winter 2024-25; a booking for January 2026 is last
-        # winter, not this one, so she is still to win back.
-        ("Eva Pasada", date(2025, 1, 5), "paid", "Albir Confort"),
-        ("Eva Pasada", date(2026, 1, 3), "paid", "Albir Confort"),
+        ("Luis Enero", date(2025, 12, 5), "paid", "Albir Confort"),  # L-2
+        ("Luis Enero", date(2027, 1, 5), "confirmed", "Albir Confort", date(2026, 11, 2)),  # L-3
+        # The season reaches into 2027, so any record in 2026 or 2027 leaves the guest out:
+        # a stay last January (winter 2025-26),
+        ("Eva Pasada", date(2025, 1, 5), "paid", "Albir Confort"),  # L-4
+        ("Eva Pasada", date(2026, 1, 3), "paid", "Albir Confort"),  # L-5
+        # a cancellation next October,
+        ("Olga Sanz", date(2024, 12, 5), "paid", "Albir Confort"),  # L-6
+        ("Olga Sanz", date(2027, 10, 1), "cancelled", "Albir Confort"),  # L-7
+        # an abandoned cart this June,
+        ("Pia Mar", date(2024, 12, 5), "paid", "Albir Confort"),  # L-8
+        ("Pia Mar", date(2026, 6, 1), "abandoned_cart", "Albir Confort"),  # L-9
+        # or a request of the partner, with the couple's email, for August 2027.
+        ("Quim Roca", date(2024, 12, 5), "paid", "Albir Confort"),  # L-10
+        ("Rut Roca", date(2027, 8, 1), "inquiry", "Albir Confort", date(2026, 11, 1)),  # L-11
         # Winter 2022-23 is outside the reference seasons 2023-2025.
-        ("Rosa Vieja", date(2023, 1, 5), "paid", "Albir Confort"),
+        ("Rosa Vieja", date(2023, 1, 5), "paid", "Albir Confort"),  # L-12
     )
-    result = retention_view(db, target_year=TARGET, month_from=12, month_to=1)
+    db.add_all([
+        ReservationDetail(locator="L-10", customer_email="roca@example.test"),
+        ReservationDetail(locator="L-11", customer_email="roca@example.test"),
+    ])
+    db.commit()
+    result = retention_view(db, target_year=TARGET, month_from=12, month_to=1, today=TODAY)
     by_key = {item["key"]: item for item in result["items"]}
-    assert sorted(by_key) == ["ana invierno", "eva pasada"]
-    assert by_key["ana invierno"]["years"] == [2023, 2025]
-    assert by_key["eva pasada"]["years"] == [2024, 2025] and by_key["eva pasada"]["stays"] == 2
+    assert sorted(by_key) == ["ana invierno"]
+    assert by_key["ana invierno"]["years"] == [2023, 2024]
+    assert result["summary"]["season_records"] == 4  # Eva, Olga, Pia, Quim
     assert {"year": 2026, "reservations": 1} in result["years_available"]
+
+    # Without a season over the new year the stricter rule does not apply.
+    plain = retention_view(db, target_year=TARGET, today=TODAY)
+    assert {"olga sanz", "pia mar"} <= {item["key"] for item in plain["items"]}
+    assert plain["summary"]["season_records"] == 0
