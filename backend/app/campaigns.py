@@ -1300,9 +1300,8 @@ def render(
     )
     unsubscribe = unsubscribe_url(token)
     warnings = []
-    if not windows:
-        warnings.append("La campaña no ofrece fechas: añádelas en «Fechas libres»")
-    elif not chosen:
+    # A campaign without dates is allowed (an announcement); the email simply has no table.
+    if windows and not chosen:
         warnings.append("Ninguna de las fechas ofrecidas tiene apartamentos libres")
     if unknown:
         warnings.append(
