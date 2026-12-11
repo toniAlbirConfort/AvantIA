@@ -367,7 +367,10 @@ def update_recipient(
     _audit(db, user, "campaign.recipient_" + ("excluded" if payload.excluded else "included"),
            campaign, recipient_id=row.id)
     db.commit()
-    return {"recipient": _recipient_view(row), "audience": audience_summary(db, campaign)}
+    return {
+        "recipient": _recipient_view(row), "audience": audience_summary(db, campaign),
+        "send": send_summary(db, campaign),
+    }
 
 
 @router.get("/api/campaigns/{campaign_id}/preview")

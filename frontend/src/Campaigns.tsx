@@ -419,7 +419,8 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     setRebuilding(true); setError(''); setNotice('')
     try {
       const detail = await api<CampaignDetail>(`/api/campaigns/${id}/audience`, { method: 'POST' })
-      setCampaign(current => current ? { ...current, audience: detail.audience, audience_built_at: detail.audience_built_at } : detail)
+      // The send counter counts the included guests too: take it with the new audience.
+      setCampaign(current => current ? { ...current, audience: detail.audience, audience_built_at: detail.audience_built_at, send: detail.send } : detail)
       setRecipientsVersion(value => value + 1)
       setNotice('Audiencia recalculada con los datos actuales.')
     } catch (err) { setError((err as Error).message) } finally { setRebuilding(false) }
@@ -632,7 +633,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
       </div>
     </section>
 
-    <Recipients campaignId={id} version={recipientsVersion} locked={locked} onShow={showRecipient} onChanged={audience => setCampaign(current => current ? { ...current, audience } : current)} />
+    <Recipients campaignId={id} version={recipientsVersion} locked={locked} onShow={showRecipient} onChanged={(audience, send) => setCampaign(current => current ? { ...current, audience, send } : current)} />
 
     <section aria-labelledby="send-title" className="grid gap-3">
       <h2 id="send-title" className="text-lg font-semibold">5 · Envío</h2>
@@ -686,7 +687,7 @@ function SampleGuestEditor({ sample, bedrooms, apartments, onChange, onBedrooms 
   </fieldset>
 }
 
-function Recipients({ campaignId, version, locked, onShow, onChanged }: { campaignId: number; version: number; locked: boolean; onShow: (recipient: CampaignRecipient) => void; onChanged: (audience: CampaignDetail['audience']) => void }) {
+function Recipients({ campaignId, version, locked, onShow, onChanged }: { campaignId: number; version: number; locked: boolean; onShow: (recipient: CampaignRecipient) => void; onChanged: (audience: CampaignDetail['audience'], send: CampaignSendSummary) => void }) {
   const [status, setStatus] = useState<'included' | 'excluded'>('included')
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
@@ -720,9 +721,9 @@ function Recipients({ campaignId, version, locked, onShow, onChanged }: { campai
   async function toggle(recipient: CampaignRecipient) {
     setBusy(recipient.id); setError('')
     try {
-      const result = await api<{ recipient: CampaignRecipient; audience: CampaignDetail['audience'] }>(`/api/campaigns/${campaignId}/recipients/${recipient.id}`, { method: 'PATCH', body: JSON.stringify({ excluded: recipient.status === 'included' }) })
+      const result = await api<{ recipient: CampaignRecipient; audience: CampaignDetail['audience']; send: CampaignSendSummary }>(`/api/campaigns/${campaignId}/recipients/${recipient.id}`, { method: 'PATCH', body: JSON.stringify({ excluded: recipient.status === 'included' }) })
       setItems(current => current.filter(item => item.id !== recipient.id)); setTotal(value => value - 1)
-      onChanged(result.audience)
+      onChanged(result.audience, result.send)
     } catch (err) { setError((err as Error).message) } finally { setBusy(null) }
   }
 
