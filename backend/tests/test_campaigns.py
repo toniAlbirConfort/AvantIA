@@ -478,7 +478,9 @@ def test_escape_template_and_window_labels(client):
         "template": "escape", "filters": {**FILTERS, "month_from": 12, "month_to": 1},
     }).json()
     assert campaign["template"] == "escape" and campaign["name"] == "Escapadas 2026-27"
-    assert campaign["content"]["es"]["offer"] == "Escapadas desde 3 noches"
+    assert campaign["content"]["es"]["offer"] == (
+        "Escapadas desde 3 noches, para estancias hasta el 31 de enero"
+    )
     assert campaign["defaults"]["en"] == campaign["content"]["en"]
     assert {item["code"] for item in campaign["templates"]} == {
         "recovery", "escape", "escape_postcard",

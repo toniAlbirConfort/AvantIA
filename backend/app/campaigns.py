@@ -310,7 +310,7 @@ ESCAPE_CONTENT = {
         "body": "Nos encantó recibirte en nuestros apartamentos en {ultima_estancia}. Como ya nos "
                 "conoces, queremos que seas de los primeros en saberlo: este invierno puedes "
                 "volver a Albir en formato escapada, desde 3 noches.",
-        "offer": "Escapadas desde 3 noches",
+        "offer": "Escapadas desde 3 noches, para estancias hasta el 31 de enero",
         "cta_label": "Reservar mi escapada",
     },
     "en": {
@@ -322,7 +322,7 @@ ESCAPE_CONTENT = {
         "body": "We loved having you in our apartments in {ultima_estancia}. As you already "
                 "know us, we wanted you to be among the first to hear: this winter you can "
                 "come back to Albir for a short break, from 3 nights.",
-        "offer": "Short breaks from 3 nights",
+        "offer": "Short breaks from 3 nights, for stays until 31 January",
         "cta_label": "Book my short break",
     },
     "fr": {
@@ -336,7 +336,7 @@ ESCAPE_CONTENT = {
                 "soyez parmi les "
                 "premiers informés : cet hiver, vous pouvez revenir à Albir pour un court "
                 "séjour, à partir de 3 nuits.",
-        "offer": "Courts séjours à partir de 3 nuits",
+        "offer": "Courts séjours à partir de 3 nuits, jusqu’au 31 janvier",
         "cta_label": "Réserver mon court séjour",
     },
     "de": {
@@ -349,7 +349,7 @@ ESCAPE_CONTENT = {
                 "zu haben. Weil Sie uns schon kennen, sollen Sie es als Erste erfahren: "
                 "Diesen Winter können Sie Albir auch als Kurzurlaub genießen, ab 3 "
                 "Nächten.",
-        "offer": "Kurzurlaub ab 3 Nächten",
+        "offer": "Kurzurlaub ab 3 Nächten, für Aufenthalte bis zum 31. Januar",
         "cta_label": "Kurzurlaub buchen",
     },
     "nl": {
@@ -361,7 +361,7 @@ ESCAPE_CONTENT = {
         "body": "Wat fijn dat u in {ultima_estancia} in onze appartementen verbleef. Omdat "
                 "u ons al kent, willen we dat u het als een van de eersten hoort: deze winter "
                 "kunt u voor een korte break naar Albir terugkomen, vanaf 3 nachten.",
-        "offer": "Korte breaks vanaf 3 nachten",
+        "offer": "Korte breaks vanaf 3 nachten, voor verblijven tot en met 31 januari",
         "cta_label": "Mijn korte break boeken",
     },
     "nb": {
@@ -374,7 +374,7 @@ ESCAPE_CONTENT = {
                 "du allerede kjenner oss, vil vi at du skal være blant de første som får "
                 "vite det: denne vinteren kan du komme tilbake til Albir på kortferie, fra "
                 "3 netter.",
-        "offer": "Kortferie fra 3 netter",
+        "offer": "Kortferie fra 3 netter, for opphold frem til 31. januar",
         "cta_label": "Bestill kortferien min",
     },
 }
@@ -389,7 +389,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "body": "Seguro que aún te acuerdas de tu estancia con nosotros en {ultima_estancia}. "
                 "Este invierno puedes volver unos días: un paseo por la playa, una comida al sol y "
                 "desconectar sin prisas, desde 3 noches.",
-        "offer": "Escapadas de invierno desde 3 noches",
+        "offer": "Escapadas de invierno desde 3 noches, hasta el 31 de enero",
         "cta_label": "Elegir mis fechas",
     },
     "en": {
@@ -402,7 +402,7 @@ ESCAPE_POSTCARD_CONTENT = {
                 "This winter you can come back for a few days: a walk on the beach, lunch in the "
                 "sun and "
                 "time to unwind at your own pace, from 3 nights.",
-        "offer": "Winter short breaks from 3 nights",
+        "offer": "Winter short breaks from 3 nights, until 31 January",
         "cta_label": "Choose my dates",
     },
     "fr": {
@@ -415,7 +415,7 @@ ESCAPE_POSTCARD_CONTENT = {
                 "Cet hiver, vous pouvez revenir quelques jours : une balade sur la plage, un "
                 "déjeuner au "
                 "soleil et le temps de décompresser sans vous presser, à partir de 3 nuits.",
-        "offer": "Courts séjours d’hiver à partir de 3 nuits",
+        "offer": "Courts séjours d’hiver à partir de 3 nuits, jusqu’au 31 janvier",
         "cta_label": "Choisir mes dates",
     },
     "de": {
@@ -428,7 +428,7 @@ ESCAPE_POSTCARD_CONTENT = {
                 "{ultima_estancia}. Diesen Winter können Sie für ein paar Tage zurückkommen: ein "
                 "Spaziergang am Strand, "
                 "ein Mittagessen in der Sonne und in aller Ruhe abschalten, ab 3 Nächten.",
-        "offer": "Winter-Kurzurlaub ab 3 Nächten",
+        "offer": "Winter-Kurzurlaub ab 3 Nächten, bis zum 31. Januar",
         "cta_label": "Meine Termine wählen",
     },
     "nl": {
@@ -441,7 +441,7 @@ ESCAPE_POSTCARD_CONTENT = {
                 "Deze winter kunt u een paar dagen terugkomen: een wandeling over het strand, "
                 "lunchen in de zon "
                 "en rustig ontspannen, vanaf 3 nachten.",
-        "offer": "Winterbreaks vanaf 3 nachten",
+        "offer": "Winterbreaks vanaf 3 nachten, tot en met 31 januari",
         "cta_label": "Mijn data kiezen",
     },
     "nb": {
@@ -453,7 +453,7 @@ ESCAPE_POSTCARD_CONTENT = {
         "body": "Du husker sikkert oppholdet hos oss i {ultima_estancia}. I vinter kan du komme "
                 "tilbake noen dager: en tur langs stranden, lunsj i solen og tid til å senke "
                 "skuldrene, fra 3 netter.",
-        "offer": "Vinterkortferie fra 3 netter",
+        "offer": "Vinterkortferie fra 3 netter, frem til 31. januar",
         "cta_label": "Velg mine datoer",
     },
 }

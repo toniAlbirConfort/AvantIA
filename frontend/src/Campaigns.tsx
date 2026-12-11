@@ -176,6 +176,13 @@ function ConfirmBox({ title, details, confirmLabel, busy, onConfirm, onCancel }:
   </div>
 }
 
+// Which saved texts go out, so the confirmation shows them before anything is sent.
+function textsLine(campaign: CampaignDetail) {
+  const label = campaign.templates.find(item => item.code === campaign.template)?.label || campaign.template
+  const sample = campaign.content.es?.subject ? `«${campaign.content.es.subject}» (español)` : Object.entries(campaign.content).map(([code, fields]) => fields.subject ? `«${fields.subject}» (${code})` : '').find(Boolean)
+  return `Textos guardados: ${label}${sample ? `. Asunto: ${sample}` : ''}.`
+}
+
 // Sending: AvantIA sends each guest's email through Brevo, in batches, from the worker.
 function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignDetail; dirty: boolean; onChange: (detail: CampaignDetail) => void; onError: (message: string) => void }) {
   const send: CampaignSendSummary = campaign.send
@@ -221,6 +228,7 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
     {confirming !== null && <ConfirmBox
       title={`${status === 'paused' ? 'Reanudar el envío' : 'Enviar ahora'} «${campaign.name}» a ${integer.format(confirming)} clientes`}
       details={[
+        textsLine(campaign),
         `Sale ya por Brevo, desde ${campaign.sender}, a unos ${integer.format(send.per_minute)} por minuto (unos ${minutes} min).`,
         'Cada cliente recibe su versión, en su idioma. No se puede deshacer: solo pausar lo que quede.',
         'Mientras se envía, la campaña no se puede editar.',
@@ -297,6 +305,7 @@ function LotPanel({ campaign, blocked, onChange, onError }: { campaign: Campaign
     {confirming && <ConfirmBox
       title={`Programar un lote de ${integer.format(confirming.count)} clientes de «${campaign.name}»`}
       details={[
+        textsLine(campaign),
         confirming.at.getTime() <= Date.now() + 60_000 ? 'Sale en cuanto lo confirmes.' : `Sale solo el ${formatDate(confirming.at.toISOString(), true)}, por Brevo, desde ${campaign.sender}.`,
         `Se lleva los siguientes ${integer.format(confirming.count)} clientes de la lista que aún no tienen lote. Quedarán ${integer.format(free - confirming.count)} sin lote.`,
         'Mientras haya lotes programados, la campaña no se puede editar. Puedes cancelar el lote hasta que empiece.',
@@ -432,6 +441,15 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   const focused = useRef<{ field: keyof CampaignContentFields; element: HTMLInputElement | HTMLTextAreaElement } | null>(null)
   const previewRef = useRef<HTMLDivElement>(null)
 
+  // Unsaved changes are never lost silently: closing the tab or going back asks first.
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  const back = () => { if (!dirty || window.confirm('Hay cambios sin guardar en la campaña. ¿Salir sin guardarlos?')) onBack() }
+
   const apply = useCallback((detail: CampaignDetail) => {
     setCampaign(detail); setName(detail.name); setContent(detail.content); setOffer(detail.offer); setWindows(detail.windows); setTemplate(detail.template); setDirty(false)
   }, [])
@@ -516,15 +534,21 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     } catch (err) { setError((err as Error).message) } finally { setSaving(false) }
   }
 
-  // Switching the proposed texts rewrites every language the campaign has, so it asks first.
-  function changeTemplate(code: CampaignTemplate) {
+  // Switching the proposed texts rewrites every language the campaign has, so it asks first,
+  // and is saved at once: the campaign keeps the texts chosen, never a choice left unsaved.
+  async function changeTemplate(code: CampaignTemplate) {
     const next = campaign!.templates.find(item => item.code === code)
     if (!next || code === template) return
-    if (!window.confirm(`Se sustituirán los textos de todos los idiomas por los de «${next.label}». ¿Continuar?`)) return
-    setContent(current => Object.fromEntries(Object.keys(current).map(key => [key, { ...next.content[key as CampaignLanguage] }])))
+    if (!window.confirm(`Se sustituirán los textos de todos los idiomas por los de «${next.label}» y se guardará la campaña. ¿Continuar?`)) return
+    const nextContent = Object.fromEntries(Object.keys(content).map(key => [key, { ...next.content[key as CampaignLanguage] }])) as CampaignContent
     const prefix = { recovery: 'Recuperación ', escape: 'Escapadas ', escape_postcard: 'Escapadas ' }
-    if (name.startsWith(prefix[template])) setName(prefix[code] + name.slice(prefix[template].length))
-    setTemplate(code); setDirty(true); setNotice('')
+    const current = name.trim() || campaign!.name
+    const nextName = current.startsWith(prefix[template]) ? prefix[code] + current.slice(prefix[template].length) : current
+    setSaving(true); setError(''); setNotice('')
+    try {
+      apply(await api<CampaignDetail>(`/api/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify({ name: nextName, template: code, content: nextContent, offer, windows }) }))
+      setNotice(`Textos de «${next.label}» aplicados y guardados.`)
+    } catch (err) { setError((err as Error).message) } finally { setSaving(false) }
   }
 
   async function rebuild() {
@@ -588,7 +612,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   return <div className="grid gap-5">
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div className="grid min-w-0 flex-1 gap-2">
-        <Button type="button" variant="ghost" size="sm" className="justify-self-start px-2" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" /> Campañas</Button>
+        <Button type="button" variant="ghost" size="sm" className="justify-self-start px-2" onClick={back}><ArrowLeft size={16} aria-hidden="true" /> Campañas</Button>
         <label className="grid gap-1 text-xs font-medium text-muted-foreground">Nombre de la campaña
           <Input className="max-w-xl text-lg font-semibold text-foreground" value={name} maxLength={150} onChange={event => { setName(event.target.value); setDirty(true) }} />
         </label>
@@ -661,7 +685,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
 
           <Card className="grid gap-4 p-4">
             <label className="grid gap-1 text-xs font-medium sm:max-w-xs">Textos propuestos
-              <Select value={template} onChange={event => changeTemplate(event.target.value as CampaignTemplate)}>
+              <Select value={template} disabled={saving || locked} onChange={event => void changeTemplate(event.target.value as CampaignTemplate)}>
                 {campaign.templates.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
               </Select>
               <span className="font-normal leading-5 text-muted-foreground">{TEMPLATE_HINTS[template]}</span>
