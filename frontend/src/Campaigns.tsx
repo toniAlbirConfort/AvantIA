@@ -164,10 +164,24 @@ function TestMessages({ items }: { items: CampaignTestMessage[] }) {
   </Card>
 }
 
+// A send or a lot only goes after the operator reads what will happen and presses the button.
+function ConfirmBox({ title, details, confirmLabel, busy, onConfirm, onCancel }: { title: string; details: string[]; confirmLabel: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  return <div role="alertdialog" aria-labelledby="confirm-send-title" aria-describedby="confirm-send-details" className="grid gap-3 rounded-md border border-warning-ink/40 bg-warning-bg p-4 text-warning-ink" onKeyDown={event => { if (event.key === 'Escape') onCancel() }}>
+    <strong id="confirm-send-title" className="text-sm font-semibold">{title}</strong>
+    <ul id="confirm-send-details" className="grid list-disc gap-1 pl-5 text-sm">{details.map(item => <li key={item}>{item}</li>)}</ul>
+    <div className="flex flex-wrap gap-2">
+      <Button autoFocus type="button" disabled={busy} onClick={onConfirm}><Send size={16} aria-hidden="true" /> {busy ? 'Confirmando…' : confirmLabel}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={onCancel}><X size={16} aria-hidden="true" /> Cancelar</Button>
+    </div>
+  </div>
+}
+
 // Sending: AvantIA sends each guest's email through Brevo, in batches, from the worker.
 function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignDetail; dirty: boolean; onChange: (detail: CampaignDetail) => void; onError: (message: string) => void }) {
   const send: CampaignSendSummary = campaign.send
   const [busy, setBusy] = useState(false)
+  // The count shown when the operator asked to send: the server refuses it if it changed.
+  const [confirming, setConfirming] = useState<number | null>(null)
   const status = campaign.status
   const blocked = !send.sending_enabled ? 'El envío a clientes está desactivado en el servidor (CAMPAIGN_SENDING_ENABLED).'
     : !send.brevo_configured ? 'Falta la clave de API de Brevo en el servidor (BREVO_API_KEY).'
@@ -175,14 +189,10 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
     : !send.pending ? 'No queda nadie por enviar.' : ''
   const minutes = Math.max(1, Math.ceil(send.pending / send.per_minute))
 
-  async function start() {
-    const verb = status === 'paused' ? 'Reanudar el envío' : 'Enviar la campaña'
-    const typed = window.prompt(`${verb} «${campaign.name}» a ${integer.format(send.pending)} clientes por Brevo. Tardará unos ${minutes} min y no se puede deshacer.\n\nEscribe ${send.pending} para confirmar.`)
-    if (typed === null) return
-    if (typed.trim() !== String(send.pending)) { onError('El número no coincide: no se ha enviado nada.'); return }
+  async function start(expected: number) {
     setBusy(true)
-    try { onChange(await api<CampaignDetail>(`/api/campaigns/${campaign.id}/send`, { method: 'POST', body: JSON.stringify({ expected: send.pending }) })) }
-    catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+    try { onChange(await api<CampaignDetail>(`/api/campaigns/${campaign.id}/send`, { method: 'POST', body: JSON.stringify({ expected }) })); setConfirming(null) }
+    catch (err) { onError((err as Error).message); setConfirming(null) } finally { setBusy(false) }
   }
 
   async function pause() {
@@ -202,12 +212,21 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
     <div className="flex flex-wrap items-center gap-3">
       {status === 'sending'
         ? <Button type="button" variant="outline" disabled={busy} onClick={() => void pause()}><Pause size={16} aria-hidden="true" /> Pausar envío</Button>
-        : status !== 'sent' && status !== 'scheduled' && <Button type="button" disabled={busy || !!blocked} onClick={() => void start()}>{status === 'paused' ? <Play size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} {status === 'paused' ? `Reanudar envío (${integer.format(send.pending)})` : `Enviar a ${integer.format(send.pending)} clientes`}</Button>}
+        : status !== 'sent' && status !== 'scheduled' && <Button type="button" disabled={busy || !!blocked} onClick={() => setConfirming(send.pending)}>{status === 'paused' ? <Play size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} {status === 'paused' ? `Reanudar envío (${integer.format(send.pending)})` : `Enviar a ${integer.format(send.pending)} clientes`}</Button>}
       <p className="text-sm text-muted-foreground">{status === 'sent' ? 'Campaña enviada. Los resultados siguen llegando desde Brevo.'
         : status === 'sending' ? 'Enviando desde AvantIA por Brevo. Puedes cerrar esta página: el envío sigue en el servidor. Pausar cancela también los lotes programados.'
         : status === 'scheduled' ? 'Hay lotes programados: cada uno sale solo a su hora. Para enviar a todos de una vez o editar la campaña, cancela antes los lotes.'
         : blocked || `Cada cliente recibe su versión desde ${campaign.sender}. Antes, envíate una prueba desde la vista previa.`}</p>
     </div>
+    {confirming !== null && <ConfirmBox
+      title={`${status === 'paused' ? 'Reanudar el envío' : 'Enviar ahora'} «${campaign.name}» a ${integer.format(confirming)} clientes`}
+      details={[
+        `Sale ya por Brevo, desde ${campaign.sender}, a unos ${integer.format(send.per_minute)} por minuto (unos ${minutes} min).`,
+        'Cada cliente recibe su versión, en su idioma. No se puede deshacer: solo pausar lo que quede.',
+        'Mientras se envía, la campaña no se puede editar.',
+      ]}
+      confirmLabel={`Confirmar envío a ${integer.format(confirming)} clientes`}
+      busy={busy} onConfirm={() => void start(confirming)} onCancel={() => setConfirming(null)} />}
     {status !== 'sent' && <LotPanel campaign={campaign} blocked={blocked} onChange={onChange} onError={onError} />}
   </div>
 }
@@ -234,23 +253,27 @@ function LotPanel({ campaign, blocked, onChange, onError }: { campaign: Campaign
   const [size, setSize] = useState(() => String(Math.min(10, Math.max(1, free))))
   const [when, setWhen] = useState(nextSlot)
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState<{ count: number; at: Date } | null>(null)
   const allAtOnce = campaign.status === 'sending' && !send.lots.some(lot => lot.status === 'sending')
   const reason = allAtOnce ? 'La campaña se está enviando a todos.' : blocked && blocked !== 'No queda nadie por enviar.' ? blocked : !free ? 'Todos los clientes por enviar ya tienen lote.' : ''
 
-  async function schedule(event: FormEvent) {
+  function review(event: FormEvent) {
     event.preventDefault()
     const count = Number(size)
     const at = new Date(when)
     if (!Number.isInteger(count) || count < 1 || count > free) { onError(`El lote debe tener entre 1 y ${integer.format(free)} clientes.`); return }
     if (Number.isNaN(at.getTime())) { onError('Elige el día y la hora del lote.'); return }
-    const moment = at.getTime() <= Date.now() + 60_000 ? 'en cuanto se programe' : `el ${formatDate(at.toISOString(), true)}`
-    if (!window.confirm(`Programar un lote de ${integer.format(count)} clientes de «${campaign.name}». Saldrá solo por Brevo ${moment}.\n\nMientras haya lotes programados, la campaña no se puede editar. Puedes cancelar el lote hasta que empiece.`)) return
+    if (at.getTime() < Date.now() - 60_000) { onError('Esa hora ya ha pasado: elige otra.'); return }
+    setConfirming({ count, at })
+  }
+
+  async function schedule(count: number, at: Date) {
     setBusy(true)
     try {
       const detail = await api<CampaignDetail>(`/api/campaigns/${campaign.id}/lots`, { method: 'POST', body: JSON.stringify({ size: count, at: at.toISOString() }) })
       onChange(detail)
       setSize(String(Math.min(count, Math.max(1, detail.send.unscheduled))))
-    } catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+    } catch (err) { onError((err as Error).message) } finally { setBusy(false); setConfirming(null) }
   }
 
   async function cancel(lot: CampaignLot) {
@@ -265,12 +288,21 @@ function LotPanel({ campaign, blocked, onChange, onError }: { campaign: Campaign
       <h3 className="flex items-center gap-2 text-base font-semibold"><CalendarClock size={18} aria-hidden="true" /> Envío por lotes</h3>
       <p className="text-sm text-muted-foreground">Elige cuántos clientes y cuándo. Cada lote se lleva los siguientes de la lista que aún no tienen lote, en el orden de destinatarios, y sale solo a su hora. Quedan {integer.format(free)} sin lote.</p>
     </div>
-    <form className="flex flex-wrap items-end gap-3" onSubmit={event => void schedule(event)}>
+    <form className="flex flex-wrap items-end gap-3" onSubmit={review}>
       <label className="grid gap-1 text-xs font-medium">Clientes<Input type="number" min={1} max={Math.max(1, free)} required value={size} onChange={event => setSize(event.target.value)} className="w-28" /></label>
       <label className="grid gap-1 text-xs font-medium">Día y hora<Input type="datetime-local" required value={when} min={localInput(new Date())} onChange={event => setWhen(event.target.value)} /></label>
-      <Button type="submit" disabled={busy || !!reason}><CalendarClock size={16} aria-hidden="true" /> Programar lote</Button>
+      <Button type="submit" disabled={busy || !!reason || confirming !== null}><CalendarClock size={16} aria-hidden="true" /> Programar lote</Button>
       {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
     </form>
+    {confirming && <ConfirmBox
+      title={`Programar un lote de ${integer.format(confirming.count)} clientes de «${campaign.name}»`}
+      details={[
+        confirming.at.getTime() <= Date.now() + 60_000 ? 'Sale en cuanto lo confirmes.' : `Sale solo el ${formatDate(confirming.at.toISOString(), true)}, por Brevo, desde ${campaign.sender}.`,
+        `Se lleva los siguientes ${integer.format(confirming.count)} clientes de la lista que aún no tienen lote. Quedarán ${integer.format(free - confirming.count)} sin lote.`,
+        'Mientras haya lotes programados, la campaña no se puede editar. Puedes cancelar el lote hasta que empiece.',
+      ]}
+      confirmLabel={`Confirmar lote de ${integer.format(confirming.count)}`}
+      busy={busy} onConfirm={() => void schedule(confirming.count, confirming.at)} onCancel={() => setConfirming(null)} />}
     {send.lots.length > 0 && <div className="overflow-x-auto">
       <Table>
         <TableHeader><TableRow><TableHead>Lote</TableHead><TableHead>Programado para</TableHead><TableHead className="text-right">Clientes</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Enviados</TableHead><TableHead>Quién</TableHead><TableHead><span className="sr-only">Acciones</span></TableHead></TableRow></TableHeader>
