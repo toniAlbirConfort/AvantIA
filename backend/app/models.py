@@ -692,6 +692,33 @@ class MailingCampaign(Base):
     send_started_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     send_error: Mapped[str | None] = mapped_column(String(300))
+    # Lots (MailingSendLot): while a lot goes out, ``send_lot_id`` is that lot and
+    # ``send_limit`` how many guests it may still take; both are None in a send to everyone.
+    # ``status`` is ``scheduled`` while lots wait and nothing is going out.
+    send_lot_id: Mapped[int | None] = mapped_column(Integer)
+    send_limit: Mapped[int | None] = mapped_column(Integer)
+
+
+class MailingSendLot(Base):
+    """Part of a campaign's audience sent at a set time: the next ``size`` guests still to go.
+
+    ``status`` goes scheduled -> sending -> done, or ``cancelled`` (by an operator, by a
+    pause or because nobody was left) or ``stopped`` (interrupted by an error or a pause).
+    """
+
+    __tablename__ = "mailing_send_lots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("mailing_campaigns.id", ondelete="CASCADE"), index=True
+    )
+    size: Mapped[int] = mapped_column(Integer)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(300))
 
 
 class MailingRecipient(Base):
@@ -726,6 +753,10 @@ class MailingRecipient(Base):
     message_id: Mapped[str | None] = mapped_column(String(200), index=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     send_error: Mapped[str | None] = mapped_column(String(300))
+    # The lot that sent this guest's email, if it went in one.
+    lot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mailing_send_lots.id", ondelete="SET NULL"), index=True
+    )
 
 
 class MailingEvent(Base):

@@ -66,7 +66,10 @@ async def run_job() -> bool:
             elif job.kind == "holiday_sync":
                 sync_official_holidays(db)
             elif job.kind == "campaign_send":
-                send_campaign_batch(db, int(job.payload["campaign_id"]))
+                lot_id = job.payload.get("lot_id")
+                send_campaign_batch(
+                    db, int(job.payload["campaign_id"]), int(lot_id) if lot_id else None
+                )
             else:
                 raise ValueError("Unknown job kind")
             job.status = "done"

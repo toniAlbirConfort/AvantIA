@@ -1056,3 +1056,158 @@ def test_a_campaign_without_dates_can_be_sent(client, data, monkeypatch):
     pending = client.get(f"/api/campaigns/{campaign['id']}").json()["send"]["pending"]
     response = client.post(f"/api/campaigns/{campaign['id']}/send", json={"expected": pending})
     assert response.status_code == 200, response.text
+
+
+def _lot(client, campaign_id, size, at):
+    return client.post(f"/api/campaigns/{campaign_id}/lots",
+                       json={"size": size, "at": at.isoformat()})
+
+
+def test_lots_split_the_audience_and_go_at_their_time(client, data, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import campaign_send
+    from app.models import AuditEvent, Job, MailingSendLot
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    included = client.get(url).json()["send"]["pending"]
+    assert included >= 3
+    now = datetime.now(UTC)
+    first = _lot(client, campaign["id"], 1, now)
+    assert first.status_code == 200, first.text
+    tomorrow = now + timedelta(days=1)
+    detail = _lot(client, campaign["id"], 1, tomorrow).json()
+    assert detail["status"] == "scheduled"
+    assert detail["send"]["unscheduled"] == included - 2
+    lots = detail["send"]["lots"]
+    assert [lot["status"] for lot in lots] == ["scheduled", "scheduled"]
+    # Each lot names who it will take, in the audience's order, without overlapping.
+    assert len(lots[0]["names"]) == 1 and lots[0]["names"] != lots[1]["names"]
+    # More than is left, a time in the past or a non-admin: refused.
+    assert _lot(client, campaign["id"], included, tomorrow).status_code == 400
+    assert _lot(client, campaign["id"], 1, now - timedelta(hours=1)).status_code == 400
+    # What was reviewed is what goes: no edits, no sending everybody at once.
+    assert client.patch(url, json={"name": "Otra"}).status_code == 409
+    assert client.post(f"{url}/send", json={"expected": included}).status_code == 400
+    jobs = data.scalars(select(Job).where(Job.key.like("campaign-lot:%"))).all()
+    assert sorted(job.payload["lot_id"] for job in jobs) == [lots[0]["id"], lots[1]["id"]]
+    later = next(job for job in jobs if job.payload["lot_id"] == lots[1]["id"])
+    run_at = later.run_at if later.run_at.tzinfo else later.run_at.replace(tzinfo=UTC)
+    assert abs((run_at - tomorrow).total_seconds()) < 1
+    assert not sent
+
+    campaign_send.run_batch(data, campaign["id"], lots[0]["id"])
+    data.expire_all()
+    assert [item["to"] for item in sent] and len(sent) == 1
+    detail = client.get(url).json()
+    assert detail["status"] == "scheduled" and detail["send"]["sent"] == 1
+    assert detail["send"]["lots"][0]["status"] == "done"
+    assert detail["send"]["lots"][0]["sent"] == 1
+    assert client.patch(url, json={"name": "Otra"}).status_code == 409
+    # The same job running twice sends nobody again.
+    campaign_send.run_batch(data, campaign["id"], lots[0]["id"])
+    assert len(sent) == 1
+
+    campaign_send.run_batch(data, campaign["id"], lots[1]["id"])
+    data.expire_all()
+    assert len(sent) == 2 and sent[0]["to"] != sent[1]["to"]
+    detail = client.get(url).json()
+    # Nothing else is scheduled: the rest waits for a decision.
+    assert detail["status"] == "paused" and detail["send"]["pending"] == included - 2
+    assert data.scalar(select(func.count()).select_from(MailingRecipient).where(
+        MailingRecipient.lot_id == lots[1]["id"])) == 1
+    assert data.get(MailingSendLot, lots[1]["id"]).finished_at is not None
+    assert data.scalar(select(AuditEvent).where(AuditEvent.action == "campaign.lot_scheduled"))
+
+
+def test_cancelling_every_lot_unlocks_the_campaign(client, data, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import campaign_send
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    at = datetime.now(UTC) + timedelta(hours=2)
+    lot = _lot(client, campaign["id"], 2, at).json()["send"]["lots"][0]
+    data.scalar(select(User).where(User.username == "operator")).role = "operator"
+    data.commit()
+    assert _lot(client, campaign["id"], 1, at).status_code == 403
+    # Any operator can call a lot off.
+    detail = client.delete(f"{url}/lots/{lot['id']}").json()
+    assert detail["status"] == "draft"
+    assert detail["send"]["lots"][0]["status"] == "cancelled"
+    assert client.patch(url, json={"name": "Otra"}).status_code == 200
+    assert client.delete(f"{url}/lots/{lot['id']}").status_code == 400
+    # The cancelled lot's job finds nothing to do.
+    campaign_send.run_batch(data, campaign["id"], lot["id"])
+    assert not sent
+
+
+def test_a_pause_or_sending_switched_off_cancels_the_waiting_lots(client, data, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import campaign_send
+    from app.models import Notification
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    url = f"/api/campaigns/{campaign['id']}"
+    now = datetime.now(UTC)
+    first = _lot(client, campaign["id"], 1, now).json()["send"]["lots"][0]
+    _lot(client, campaign["id"], 1, now + timedelta(days=1))
+    monkeypatch.setattr(get_settings(), "campaign_sending_enabled", False)
+    campaign_send.run_batch(data, campaign["id"], first["id"])
+    data.expire_all()
+    assert not sent
+    detail = client.get(url).json()
+    assert detail["status"] == "paused" and "desactivado" in detail["send"]["error"]
+    assert [lot["status"] for lot in detail["send"]["lots"]] == ["stopped", "cancelled"]
+    notice = data.scalar(select(Notification).where(Notification.kind == "campaign.send_paused"))
+    assert notice is not None and "1 lotes programados" in notice.body
+
+    # A pause in the middle of a lot cancels the next one too.
+    monkeypatch.setattr(get_settings(), "campaign_sending_enabled", True)
+    monkeypatch.setattr(get_settings(), "campaign_send_per_minute", 1)
+    going = next(lot for lot in _lot(client, campaign["id"], 2, now).json()["send"]["lots"]
+                 if lot["status"] == "scheduled")
+    lots = _lot(client, campaign["id"], 1, now + timedelta(days=1)).json()["send"]["lots"]
+    after = next(lot for lot in lots
+                 if lot["status"] == "scheduled" and lot["id"] != going["id"])
+    campaign_send.run_batch(data, campaign["id"], going["id"])
+    assert len(sent) == 1
+    detail = client.post(f"{url}/pause").json()
+    assert detail["status"] == "paused"
+    status = {lot["id"]: lot["status"] for lot in detail["send"]["lots"]}
+    assert status[going["id"]] == "stopped" and status[after["id"]] == "cancelled"
+    campaign_send.run_batch(data, campaign["id"])
+    assert len(sent) == 1
+
+
+def test_a_lot_waits_while_the_previous_one_is_still_going(client, data, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app import campaign_send
+    from app.models import Job
+
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    monkeypatch.setattr(get_settings(), "campaign_send_per_minute", 1)
+    url = f"/api/campaigns/{campaign['id']}"
+    now = datetime.now(UTC)
+    first = _lot(client, campaign["id"], 2, now).json()["send"]["lots"][0]
+    second = _lot(client, campaign["id"], 1, now).json()["send"]["lots"][1]
+    campaign_send.run_batch(data, campaign["id"], first["id"])
+    assert len(sent) == 1
+    assert client.get(url).json()["send"]["unscheduled"] == \
+        client.get(url).json()["send"]["pending"] - 2
+    campaign_send.run_batch(data, campaign["id"], second["id"])
+    assert len(sent) == 1
+    assert data.scalar(select(func.count()).select_from(Job).where(
+        Job.key.like(f"campaign-lot:{second['id']}:%"))) == 2
+    campaign_send.run_batch(data, campaign["id"])
+    data.expire_all()
+    assert len(sent) == 2 and client.get(url).json()["status"] == "scheduled"
+    campaign_send.run_batch(data, campaign["id"], second["id"])
+    data.expire_all()
+    assert len(sent) == 3
+    lots = client.get(url).json()["send"]["lots"]
+    assert [lot["sent"] for lot in lots] == [2, 1]

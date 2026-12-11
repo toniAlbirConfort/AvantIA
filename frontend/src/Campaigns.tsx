@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowLeft, CalendarClock, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { api } from './api'
-import type { CampaignBrevoStats, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
+import type { CampaignBrevoStats, CampaignLot, CampaignLotStatus, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { keepDetailsOnSelection } from './components/ui/disclosure'
 import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { Skeleton } from './components/ui/skeleton'
@@ -115,8 +116,8 @@ const SEND_LABELS: Record<CampaignSendStatus, string> = {
   sending: 'Sin confirmar', sent: 'Enviado', failed: 'No se envió', skipped: 'Omitido: baja',
 }
 const SEND_TONES: Record<CampaignSendStatus, string> = { sending: QUIET, sent: QUIET, failed: DANGER, skipped: QUIET }
-const STATUS_LABELS: Record<string, string> = { draft: 'Borrador', sending: 'Enviando', paused: 'Pausada', sent: 'Enviada' }
-const STATUS_TONES: Record<string, string> = { draft: QUIET, sending: 'bg-info-bg text-info-ink', paused: 'bg-warning-bg text-warning-ink', sent: 'bg-success-bg text-success-ink' }
+const STATUS_LABELS: Record<string, string> = { draft: 'Borrador', scheduled: 'Programada', sending: 'Enviando', paused: 'Pausada', sent: 'Enviada' }
+const STATUS_TONES: Record<string, string> = { draft: QUIET, scheduled: 'bg-info-bg text-info-ink', sending: 'bg-info-bg text-info-ink', paused: 'bg-warning-bg text-warning-ink', sent: 'bg-success-bg text-success-ink' }
 
 function StatusBadge({ status }: { status: string }) {
   return <Badge className={STATUS_TONES[status] || QUIET}>{STATUS_LABELS[status] || status}</Badge>
@@ -191,7 +192,7 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
   }
 
   return <div className="grid gap-3">
-    {status !== 'draft' && <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    {send.started_at && <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       <Metric label="Enviados" value={send.sent} detail={send.sent_at ? `Terminó el ${formatDate(send.sent_at, true)}` : `Empezó el ${formatDate(send.started_at, true)}`} tone="text-success-ink" />
       <Metric label="Pendientes" value={send.pending} detail={status === 'sending' ? `Unos ${minutes} min a ${integer.format(send.per_minute)} por minuto` : 'Aún por enviar'} />
       <Metric label="Omitidos" value={send.skipped} detail="Se dieron de baja antes de su envío" />
@@ -201,12 +202,92 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
     <div className="flex flex-wrap items-center gap-3">
       {status === 'sending'
         ? <Button type="button" variant="outline" disabled={busy} onClick={() => void pause()}><Pause size={16} aria-hidden="true" /> Pausar envío</Button>
-        : status !== 'sent' && <Button type="button" disabled={busy || !!blocked} onClick={() => void start()}>{status === 'paused' ? <Play size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} {status === 'paused' ? `Reanudar envío (${integer.format(send.pending)})` : `Enviar a ${integer.format(send.pending)} clientes`}</Button>}
+        : status !== 'sent' && status !== 'scheduled' && <Button type="button" disabled={busy || !!blocked} onClick={() => void start()}>{status === 'paused' ? <Play size={16} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} {status === 'paused' ? `Reanudar envío (${integer.format(send.pending)})` : `Enviar a ${integer.format(send.pending)} clientes`}</Button>}
       <p className="text-sm text-muted-foreground">{status === 'sent' ? 'Campaña enviada. Los resultados siguen llegando desde Brevo.'
-        : status === 'sending' ? 'Enviando desde AvantIA por Brevo. Puedes cerrar esta página: el envío sigue en el servidor.'
+        : status === 'sending' ? 'Enviando desde AvantIA por Brevo. Puedes cerrar esta página: el envío sigue en el servidor. Pausar cancela también los lotes programados.'
+        : status === 'scheduled' ? 'Hay lotes programados: cada uno sale solo a su hora. Para enviar a todos de una vez o editar la campaña, cancela antes los lotes.'
         : blocked || `Cada cliente recibe su versión desde ${campaign.sender}. Antes, envíate una prueba desde la vista previa.`}</p>
     </div>
+    {status !== 'sent' && <LotPanel campaign={campaign} blocked={blocked} onChange={onChange} onError={onError} />}
   </div>
+}
+
+const LOT_LABELS: Record<CampaignLotStatus, string> = { scheduled: 'Programado', sending: 'Enviando', done: 'Enviado', cancelled: 'Cancelado', stopped: 'Interrumpido' }
+const LOT_TONES: Record<CampaignLotStatus, string> = { scheduled: 'bg-info-bg text-info-ink', sending: 'bg-info-bg text-info-ink', done: 'bg-success-bg text-success-ink', cancelled: QUIET, stopped: 'bg-warning-bg text-warning-ink' }
+
+// "YYYY-MM-DDTHH:MM" in the browser's time, for a datetime-local input.
+function localInput(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function nextSlot() {
+  const date = new Date(Date.now() + 15 * 60_000)
+  date.setMinutes(Math.ceil(date.getMinutes() / 15) * 15, 0, 0)
+  return localInput(date)
+}
+
+// Lots: the next N guests still to go, sent on their own at a set day and time.
+function LotPanel({ campaign, blocked, onChange, onError }: { campaign: CampaignDetail; blocked: string; onChange: (detail: CampaignDetail) => void; onError: (message: string) => void }) {
+  const send = campaign.send
+  const free = send.unscheduled
+  const [size, setSize] = useState(() => String(Math.min(10, Math.max(1, free))))
+  const [when, setWhen] = useState(nextSlot)
+  const [busy, setBusy] = useState(false)
+  const allAtOnce = campaign.status === 'sending' && !send.lots.some(lot => lot.status === 'sending')
+  const reason = allAtOnce ? 'La campaña se está enviando a todos.' : blocked && blocked !== 'No queda nadie por enviar.' ? blocked : !free ? 'Todos los clientes por enviar ya tienen lote.' : ''
+
+  async function schedule(event: FormEvent) {
+    event.preventDefault()
+    const count = Number(size)
+    const at = new Date(when)
+    if (!Number.isInteger(count) || count < 1 || count > free) { onError(`El lote debe tener entre 1 y ${integer.format(free)} clientes.`); return }
+    if (Number.isNaN(at.getTime())) { onError('Elige el día y la hora del lote.'); return }
+    const moment = at.getTime() <= Date.now() + 60_000 ? 'en cuanto se programe' : `el ${formatDate(at.toISOString(), true)}`
+    if (!window.confirm(`Programar un lote de ${integer.format(count)} clientes de «${campaign.name}». Saldrá solo por Brevo ${moment}.\n\nMientras haya lotes programados, la campaña no se puede editar. Puedes cancelar el lote hasta que empiece.`)) return
+    setBusy(true)
+    try {
+      const detail = await api<CampaignDetail>(`/api/campaigns/${campaign.id}/lots`, { method: 'POST', body: JSON.stringify({ size: count, at: at.toISOString() }) })
+      onChange(detail)
+      setSize(String(Math.min(count, Math.max(1, detail.send.unscheduled))))
+    } catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+  }
+
+  async function cancel(lot: CampaignLot) {
+    if (!window.confirm(`Cancelar el lote ${lot.number} (${integer.format(lot.size)} clientes, ${formatDate(lot.scheduled_at, true)})? Nadie de ese lote recibirá el email.`)) return
+    setBusy(true)
+    try { onChange(await api<CampaignDetail>(`/api/campaigns/${campaign.id}/lots/${lot.id}`, { method: 'DELETE' })) }
+    catch (err) { onError((err as Error).message) } finally { setBusy(false) }
+  }
+
+  return <Card className="grid gap-4 p-4">
+    <div className="grid gap-1">
+      <h3 className="flex items-center gap-2 text-base font-semibold"><CalendarClock size={18} aria-hidden="true" /> Envío por lotes</h3>
+      <p className="text-sm text-muted-foreground">Elige cuántos clientes y cuándo. Cada lote se lleva los siguientes de la lista que aún no tienen lote, en el orden de destinatarios, y sale solo a su hora. Quedan {integer.format(free)} sin lote.</p>
+    </div>
+    <form className="flex flex-wrap items-end gap-3" onSubmit={event => void schedule(event)}>
+      <label className="grid gap-1 text-xs font-medium">Clientes<Input type="number" min={1} max={Math.max(1, free)} required value={size} onChange={event => setSize(event.target.value)} className="w-28" /></label>
+      <label className="grid gap-1 text-xs font-medium">Día y hora<Input type="datetime-local" required value={when} min={localInput(new Date())} onChange={event => setWhen(event.target.value)} /></label>
+      <Button type="submit" disabled={busy || !!reason}><CalendarClock size={16} aria-hidden="true" /> Programar lote</Button>
+      {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
+    </form>
+    {send.lots.length > 0 && <div className="overflow-x-auto">
+      <Table>
+        <TableHeader><TableRow><TableHead>Lote</TableHead><TableHead>Programado para</TableHead><TableHead className="text-right">Clientes</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Enviados</TableHead><TableHead>Quién</TableHead><TableHead><span className="sr-only">Acciones</span></TableHead></TableRow></TableHeader>
+        <TableBody>{send.lots.map(lot => <TableRow key={lot.id}>
+          <TableCell className="tabular-nums">{lot.number}</TableCell>
+          <TableCell>{formatDate(lot.scheduled_at, true)}</TableCell>
+          <TableCell className="text-right tabular-nums">{integer.format(lot.size)}</TableCell>
+          <TableCell><Badge className={LOT_TONES[lot.status]}>{LOT_LABELS[lot.status]}</Badge>{lot.error && lot.status !== 'done' && <small className="mt-1 block text-xs text-muted-foreground">{lot.error}</small>}</TableCell>
+          <TableCell className="text-right tabular-nums">{lot.status === 'scheduled' ? '—' : integer.format(lot.sent)}</TableCell>
+          <TableCell>{lot.names.length > 0
+            ? <details><summary className="cursor-pointer select-text text-sm" onClick={keepDetailsOnSelection}>{lot.status === 'scheduled' ? 'Irán' : 'Fueron'} {integer.format(lot.names.length)}</summary><p className="mt-1 max-w-md text-xs text-muted-foreground">{lot.names.join(', ')}</p></details>
+            : <span className="text-sm text-muted-foreground">{lot.status === 'scheduled' ? 'Nadie: no queda nadie para este lote' : '—'}</span>}</TableCell>
+          <TableCell>{lot.status === 'scheduled' && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void cancel(lot)}><X size={15} aria-hidden="true" /> Cancelar</Button>}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </div>}
+  </Card>
 }
 
 function Metric({ label, value, detail, tone }: { label: string; value: number; detail: string; tone?: string }) {
@@ -345,7 +426,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
   }, [campaign, id, template, content, offer, windows, target, sampleBedrooms, sample])
 
   // While the worker sends, the counters refresh on their own.
-  const sending = campaign?.status === 'sending'
+  const sending = campaign?.status === 'sending' || campaign?.status === 'scheduled'
   useEffect(() => {
     if (!sending) return
     const timer = window.setInterval(() => {
@@ -488,7 +569,7 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     </div>
 
     <DemoNotice />
-    {locked && <Alert variant="info" role="status">La campaña ya se ha empezado a enviar: sus textos, fechas y destinatarios no se pueden cambiar.</Alert>}
+    {locked && <Alert variant="info" role="status">{campaign.status === 'scheduled' && !campaign.send.started_at ? 'La campaña tiene lotes programados: sus textos, fechas y destinatarios no se pueden cambiar. Cancela los lotes para editarla.' : 'La campaña ya se ha empezado a enviar: sus textos, fechas y destinatarios no se pueden cambiar.'}</Alert>}
     {error && <Alert variant="destructive">{error}</Alert>}
     {notice && <Alert variant="success" role="status">{notice}</Alert>}
 
