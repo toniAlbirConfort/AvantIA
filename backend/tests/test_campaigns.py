@@ -215,6 +215,8 @@ def test_manual_exclusion_survives_rebuild_and_suppression_applies(client, data)
         f"/api/campaigns/{campaign['id']}/recipients/{jan.id}", json={"excluded": True}
     )
     assert response.json()["audience"]["included"] == 4
+    # The send counter follows the exclusion, so the button never shows a stale number.
+    assert response.json()["send"]["pending"] == 4
     data.add(MailingSuppression(email="ana@example.test", reason="unsubscribe"))
     data.commit()
     rebuilt = client.post(f"/api/campaigns/{campaign['id']}/audience").json()["audience"]
