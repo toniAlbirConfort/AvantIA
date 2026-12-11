@@ -321,7 +321,7 @@ export function Campaigns({ onRetention }: { onRetention: () => void }) {
 function DemoNotice() {
   return <Alert variant="info" role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
     <strong className="text-xs font-semibold uppercase tracking-wide">Se envía desde AvantIA</strong>
-    <span>AvantIA prepara cada email tal como lo recibirá el cliente y lo envía por Brevo, que solo lo entrega y mide los resultados. Nada sale sin que alguien pulse «Enviar» y confirme el número de destinatarios.</span>
+    <span>AvantIA prepara cada email tal como lo recibirá el cliente y lo envía por Brevo, que solo lo entrega y mide los resultados. Nada sale sin que un administrador lo confirme, al pulsar «Enviar» o al programar un lote.</span>
   </Alert>
 }
 
@@ -714,17 +714,6 @@ function CampaignEditor({ id, onBack }: { id: number; onBack: () => void }) {
     </section>
 
     <Recipients campaignId={id} version={recipientsVersion} locked={locked} onShow={showRecipient} onChanged={(audience, send) => setCampaign(current => current ? { ...current, audience, send } : current)} />
-
-    <section aria-labelledby="send-title" className="grid gap-3">
-      <h2 id="send-title" className="text-lg font-semibold">5 · Envío</h2>
-      <Card className="grid gap-3 p-4 sm:grid-cols-[1fr_auto] sm:items-center">
-        <div className="text-sm leading-6">
-          <p className="font-semibold">{integer.format(audience.included)} {audience.included === 1 ? 'cliente recibiría' : 'clientes recibirían'} este email.</p>
-          <p className="text-muted-foreground">El envío está desactivado hasta conectar el proveedor de correo y su dominio de envío. Entonces saldrá por lotes, con baja en un clic en cada email y seguimiento de clics y reservas.</p>
-        </div>
-        <Button type="button" disabled title="Envío desactivado hasta conectar el proveedor de email"><Send size={16} aria-hidden="true" /> Enviar campaña</Button>
-      </Card>
-    </section>
   </div>
 }
 
