@@ -310,6 +310,13 @@ export type CampaignSendSummary = {
   enabled: boolean; sending_enabled: boolean; brevo_configured: boolean; per_minute: number
   pending: number; sending: number; sent: number; failed: number; skipped: number
   started_at: string | null; sent_at: string | null; error: string | null
+  lots: CampaignLot[]; unscheduled: number
+}
+export type CampaignLotStatus = 'scheduled' | 'sending' | 'done' | 'cancelled' | 'stopped'
+export type CampaignLot = {
+  id: number; number: number; size: number; status: CampaignLotStatus; scheduled_at: string
+  started_at: string | null; finished_at: string | null; error: string | null
+  sent: number; processed: number; names: string[]
 }
 export type CampaignRecipient = {
   outcome: CampaignOutcome | null

@@ -21,7 +21,15 @@ from sqlalchemy.orm import Session
 from app.auth import admin_user, current_user
 from app.brevo_events import campaign_stats, ingest, recipient_outcomes
 from app.brevo_mail import BrevoMailError, campaign_tags, send_email
-from app.campaign_send import SendError, assert_editable, pause, send_summary, start
+from app.campaign_send import (
+    SendError,
+    assert_editable,
+    cancel_lot,
+    pause,
+    schedule_lot,
+    send_summary,
+    start,
+)
 from app.campaign_windows import (
     WindowError,
     apartments,
@@ -56,7 +64,7 @@ from app.campaigns import (
 from app.config import get_settings
 from app.db import get_db
 from app.integrations import campaign_test_addresses, smtp_send_campaign_test
-from app.models import AuditEvent, MailingCampaign, MailingRecipient, User
+from app.models import AuditEvent, MailingCampaign, MailingRecipient, MailingSendLot, User
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -577,10 +585,47 @@ def pause_campaign(campaign_id: int, db: Db, user: Operator) -> dict:
     """Stop the send after the email in progress; it can be resumed later."""
     campaign = _campaign(db, campaign_id)
     try:
-        pause(campaign)
+        cancelled = pause(db, campaign)
     except SendError as exc:
         raise HTTPException(400, str(exc)) from exc
-    _audit(db, user, "campaign.send_paused", campaign)
+    _audit(db, user, "campaign.send_paused", campaign, cancelled_lots=cancelled)
+    db.commit()
+    return _detail(db, campaign)
+
+
+class LotIn(BaseModel):
+    # How many of the guests still to go, in the audience's order, and when (with its zone).
+    size: int = Field(ge=1, le=100_000)
+    at: datetime
+
+
+@router.post("/api/campaigns/{campaign_id}/lots")
+def schedule_campaign_lot(campaign_id: int, payload: LotIn, db: Db, user: Admin) -> dict:
+    """Schedule a lot: the next guests still to go receive the email at the time given."""
+    campaign = _campaign(db, campaign_id)
+    try:
+        lot = schedule_lot(db, campaign, user_id=user.id, size=payload.size, at=payload.at)
+    except SendError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    _audit(db, user, "campaign.lot_scheduled", campaign, lot_id=lot.id, size=lot.size,
+           scheduled_at=lot.scheduled_at.isoformat())
+    db.commit()
+    return _detail(db, campaign)
+
+
+@router.delete("/api/campaigns/{campaign_id}/lots/{lot_id}")
+def cancel_campaign_lot(campaign_id: int, lot_id: int, db: Db, user: Operator) -> dict:
+    """Cancel a lot that has not started: nobody in it receives anything."""
+    campaign = _campaign(db, campaign_id)
+    lot = db.get(MailingSendLot, lot_id)
+    if lot is None or lot.campaign_id != campaign.id:
+        raise HTTPException(404, "Lote no encontrado")
+    try:
+        cancel_lot(db, campaign, lot)
+    except SendError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _audit(db, user, "campaign.lot_cancelled", campaign, lot_id=lot.id, size=lot.size)
     db.commit()
     return _detail(db, campaign)
 
