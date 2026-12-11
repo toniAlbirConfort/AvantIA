@@ -120,8 +120,6 @@ def start(db: Session, campaign: MailingCampaign, *, user_id: int, expected: int
         raise SendError("Falta el remitente de las campañas (CAMPAIGN_FROM o SMTP_FROM)")
     if campaign.status not in {"draft", "paused"}:
         raise SendError("La campaña ya se está enviando o ya se envió")
-    if not campaign.windows:
-        raise SendError("La campaña no ofrece fechas: añádelas en «Fechas libres»")
     pending = db.scalar(select(func.count()).select_from(pending_query(campaign.id).subquery()))
     if not pending:
         raise SendError("No queda ningún destinatario por enviar")

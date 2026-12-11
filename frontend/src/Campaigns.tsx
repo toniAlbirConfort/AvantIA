@@ -171,7 +171,6 @@ function SendPanel({ campaign, dirty, onChange, onError }: { campaign: CampaignD
   const blocked = !send.sending_enabled ? 'El envío a clientes está desactivado en el servidor (CAMPAIGN_SENDING_ENABLED).'
     : !send.brevo_configured ? 'Falta la clave de API de Brevo en el servidor (BREVO_API_KEY).'
     : dirty ? 'Guarda los cambios antes de enviar.'
-    : !campaign.windows.length ? 'Añade fechas libres antes de enviar.'
     : !send.pending ? 'No queda nadie por enviar.' : ''
   const minutes = Math.max(1, Math.ceil(send.pending / send.per_minute))
 
@@ -819,7 +818,7 @@ function Windows({ campaignId, windows, initialKind, onChange }: { campaignId: n
       <Card className="grid gap-3 p-4">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-primary">En la campaña ({windows.length} de {MAX_WINDOWS})</h3>
         {windows.length === 0
-          ? <p className="text-sm text-muted-foreground">Aún no hay fechas. Añádelas a mano o desde las sugerencias.</p>
+          ? <p className="text-sm text-muted-foreground">Sin fechas: el email se envía como un anuncio, sin la tabla de fechas. Si quieres ofrecer fechas concretas, añádelas a mano o desde las sugerencias.</p>
           : <ul className="grid gap-2">{windows.map(item => <li key={`${item.start}_${item.end}`} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
             <div className="min-w-0 select-text">
               <strong className="block text-sm font-semibold">{formatRange(item.start, item.end)}</strong>

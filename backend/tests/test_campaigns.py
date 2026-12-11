@@ -248,7 +248,7 @@ def test_preview_is_personalised_and_escaped(client, data):
     assert campaign["offer"]["code"] == ""
     assert "Tu ventaja exclusiva" not in preview["html"]
     assert f"/api/public/campaigns/unsubscribe/{ana.token}" in preview["html"]
-    assert preview["warnings"] == ["La campaña no ofrece fechas: añádelas en «Fechas libres»"]
+    assert preview["warnings"] == []  # No dates is allowed: the email has no table.
 
     content = campaign["content"]
     content["es"]["body"] = "<script>alert(1)</script> {desconocida}"
@@ -1046,3 +1046,13 @@ def test_names_in_capitals_are_written_as_names(client):
         "sample": {"first_name": "VLADIMIR"},
     }).json()
     assert "Dear Vladimir," in page["text"] and "VLADIMIR" not in page["html"]
+
+
+def test_a_campaign_without_dates_can_be_sent(client, data, monkeypatch):
+    campaign, sent = _ready_to_send(client, data, monkeypatch)
+    client.patch(f"/api/campaigns/{campaign['id']}", json={"windows": []})
+    preview = client.get(f"/api/campaigns/{campaign['id']}/preview").json()
+    assert preview["windows"] == [] and preview["warnings"] == []
+    pending = client.get(f"/api/campaigns/{campaign['id']}").json()["send"]["pending"]
+    response = client.post(f"/api/campaigns/{campaign['id']}/send", json={"expected": pending})
+    assert response.status_code == 200, response.text
