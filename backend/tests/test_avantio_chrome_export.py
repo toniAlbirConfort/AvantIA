@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -23,6 +25,9 @@ class Element:
 
     async def is_visible(self):
         return self.visible()
+
+    async def evaluate(self, script):
+        return True  # hit test: nothing covers the element
 
     async def click(self):
         self.page.clicks.append(self.name)
@@ -360,9 +365,22 @@ class LoginPage:
         pass
 
 
-def make_auto_login(tmp_path, credential=("operador", "secreto")):
+class Clock:
+    def __init__(self):
+        self.now = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, **kwargs):
+        self.now += timedelta(**kwargs)
+
+
+def make_auto_login(tmp_path, credential=("operador", "secreto"), clock=None):
     return avantio_chrome_export.AutoLogin(
-        tmp_path / "avantio-autologin.txt", read_credential=lambda: credential
+        tmp_path / "avantio-autologin.txt",
+        read_credential=lambda: credential,
+        clock=clock or Clock(),
     )
 
 
@@ -380,31 +398,129 @@ def test_auto_login_fills_the_form_and_keeps_the_marker_until_confirmed(tmp_path
     assert auto_login.renewed
 
 
-def test_auto_login_stops_when_avantio_asks_for_a_verification_code(tmp_path):
-    auto_login = make_auto_login(tmp_path)
+def test_verification_code_waits_and_then_signs_in_again_on_its_own(tmp_path):
+    clock = Clock()
+    auto_login = make_auto_login(tmp_path, clock=clock)
     with pytest.raises(ExportError, match="código de verificación"):
         asyncio.run(auto_login.sign_in(LoginPage("otp")))
     assert "código de verificación" in auto_login.state_path.read_text(encoding="utf-8")
 
     second = LoginPage("accepted")
-    with pytest.raises(ExportError, match="en pausa"):
+    clock.advance(minutes=15)
+    with pytest.raises(ExportError, match="se volverá a intentar solo"):
         asyncio.run(auto_login.sign_in(second))
     assert second.submitted == 0
 
+    clock.advance(hours=1)  # no person involved: the next run tries again
+    asyncio.run(auto_login.sign_in(second))
+    assert second.submitted == 1
 
-def test_rejected_password_is_not_retried_until_an_export_succeeds(tmp_path):
-    auto_login = make_auto_login(tmp_path)
+
+def test_rejected_password_is_retried_less_and_less_often(tmp_path):
+    clock = Clock()
+    auto_login = make_auto_login(tmp_path, clock=clock)
     with pytest.raises(ExportError, match="no aceptó"):
         asyncio.run(auto_login.sign_in(LoginPage("rejected")))
+    waits = []
+    for _ in range(5):
+        failed_at = clock.now
+        retry = LoginPage("rejected")
+        while not retry.submitted:
+            clock.advance(minutes=15)  # the task runs every 15 minutes while it fails
+            with pytest.raises(ExportError) as raised:
+                asyncio.run(auto_login.sign_in(retry))
+            if not retry.submitted:
+                assert "se volverá a intentar solo" in str(raised.value)
+        assert "no aceptó" in str(raised.value)
+        waits.append(clock.now - failed_at)
+    hours = [timedelta(hours=h) for h in (1, 2, 4, 6, 6)]
+    assert waits == hours
 
-    retry = LoginPage("accepted")
-    with pytest.raises(ExportError, match="en pausa"):
-        asyncio.run(auto_login.sign_in(retry))
-    assert retry.submitted == 0
 
-    auto_login.clear()  # a person signed in and the next export succeeded
-    asyncio.run(auto_login.sign_in(retry))
-    assert retry.submitted == 1
+def test_successful_export_resets_the_retry_delay(tmp_path):
+    clock = Clock()
+    auto_login = make_auto_login(tmp_path, clock=clock)
+    with pytest.raises(ExportError):
+        asyncio.run(auto_login.sign_in(LoginPage("rejected")))
+    auto_login.clear()  # the next export succeeded
+    page = LoginPage("accepted")
+    asyncio.run(auto_login.sign_in(page))
+    assert page.submitted == 1
+
+
+def test_marker_of_the_previous_version_retries_after_an_hour(tmp_path):
+    clock = Clock()
+    auto_login = make_auto_login(tmp_path, clock=clock)
+    auto_login.state_path.write_text("Avantio pide un código de verificación", encoding="utf-8")
+    old = (clock.now - timedelta(days=10)).timestamp()
+    os.utime(auto_login.state_path, (old, old))
+    page = LoginPage("accepted")
+    asyncio.run(auto_login.sign_in(page))
+    assert page.submitted == 1
+
+
+FOLDED_DRAWER_HTML = """
+<div class="tabBarraSuperior flexBarraSuperior" id="hamburger"
+     style="position: fixed; top: 0; left: 38px; width: 20px; height: 50px"
+     onclick="document.body.dataset.opened = 'yes'">☰</div>
+<nav style="position: fixed; top: 190px; left: 0; width: 300px; transform: translateX(-1900px)">
+  <button aria-label="Abrir submenú" style="width: 28px; height: 20px">v</button>
+  <span>Listado de reservas</span>
+</nav>
+"""
+
+
+def test_folded_drawer_arrows_are_skipped_and_the_hamburger_is_clicked():
+    async def run():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as playwright:
+            try:
+                browser = await playwright.chromium.launch()
+            except avantio_chrome_export.PlaywrightError:
+                pytest.skip("Chromium de Playwright no está instalado")
+            try:
+                page = await browser.new_page()
+                page.set_default_timeout(2_000)
+                await page.set_content(FOLDED_DRAWER_HTML)
+                await _open_menu(page)
+                assert await page.evaluate("document.body.dataset.opened") == "yes"
+            finally:
+                await browser.close()
+
+    asyncio.run(run())
+
+
+HIDDEN_VERIFICATION_HTML = """
+<form><input id="user_name"><input type="password"></form>
+<avantio-request-access-extension><div style="display:none">
+  <input autocomplete="off" name="code"></div></avantio-request-access-extension>
+"""
+SHOWN_VERIFICATION_HTML = """
+<avantio-request-access-extension show="true"><div>
+  <p>Introduce el código</p><input name="code"></div></avantio-request-access-extension>
+"""
+
+
+def test_verification_module_counts_only_when_it_is_on_screen():
+    async def run():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as playwright:
+            try:
+                browser = await playwright.chromium.launch()
+            except avantio_chrome_export.PlaywrightError:
+                pytest.skip("Chromium de Playwright no está instalado")
+            try:
+                page = await browser.new_page()
+                await page.set_content(HIDDEN_VERIFICATION_HTML)
+                assert not await avantio_chrome_export._verification_requested(page)
+                await page.set_content(SHOWN_VERIFICATION_HTML)
+                assert await avantio_chrome_export._verification_requested(page)
+            finally:
+                await browser.close()
+
+    asyncio.run(run())
 
 
 def test_auto_login_needs_a_saved_credential(tmp_path):
