@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
-import shutil
 import sys
-import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -167,13 +169,16 @@ async def _open_menu(page) -> None:
 
     Narrow windows hide the navigation behind a ☰ button; wide windows show the side menu
     permanently and have no such button. The page is a SPA, so wait for either to render.
+    Only a toggle that can take the click counts: the folded side menu keeps its own
+    submenu arrows (aria-label with «menú») to the left of the viewport, where Playwright
+    reports them as visible but a click never lands and times out.
     """
     for _ in range(MENU_WAIT_STEPS):
         for selector in MENU_TOGGLE_SELECTORS:
             locator = page.locator(selector)
             for index in range(await locator.count()):
                 candidate = locator.nth(index)
-                if await candidate.is_visible():
+                if await _clickable(candidate):
                     await candidate.click()
                     return
         if await _navigation_visible(page):
@@ -228,10 +233,13 @@ USERNAME_SELECTORS = (
     'input[type="email"]',
 )
 LOGIN_BUTTON_SELECTORS = ("#login_button", 'input[type="submit"]', 'button[type="submit"]')
-# Avantio ships an access-verification module that stays hidden (show="false") on a known
-# device. If it shows up, a person has to type the code: the export never tries to get it.
-OTP_PRESENT_SELECTORS = ('avantio-request-access-extension:not([show="false"])',)
+# Avantio ships an access-verification module that stays hidden on a known device. It only
+# counts when it is actually on screen: the element is in the page, without show="false",
+# while Avantio loads after the submit, and that alone once paused the sign-in for days.
+# The export never tries to get the code itself.
 OTP_VISIBLE_SELECTORS = (
+    'avantio-request-access-extension:not([show="false"])',
+    'avantio-request-access-extension:not([show="false"]) input',
     'input[autocomplete="one-time-code"]',
     'input[name*="otp" i]',
     'input[id*="otp" i]',
@@ -239,6 +247,10 @@ OTP_VISIBLE_SELECTORS = (
 LOGIN_WAIT_STEPS = 120
 EXPIRED = "La sesión de Avantio ha caducado"
 SIGN_IN_YOURSELF = "Inicia sesión en el Chrome dedicado."
+# After a failed attempt the sign-in is tried again on its own, a little later each time,
+# so a wrong password is never sent every 15 minutes: 1 h, 2 h, 4 h, then every 6 h.
+RETRY_DELAYS = (timedelta(hours=1), timedelta(hours=2), timedelta(hours=4), timedelta(hours=6))
+UNFINISHED = "intento anterior sin terminar"
 
 
 def read_windows_credential(target: str = CREDENTIAL_TARGET) -> tuple[str, str] | None:
@@ -288,18 +300,32 @@ def read_windows_credential(target: str = CREDENTIAL_TARGET) -> tuple[str, str] 
     return username, password
 
 
+@dataclass(frozen=True)
+class FailedAttempt:
+    reason: str
+    attempts: int
+    at: datetime
+
+
 class AutoLogin:
-    """Sign in again when Avantio shows its login form, at most once per expiry.
+    """Sign in again when Avantio shows its login form, without waiting for a person.
 
     Before submitting, a marker file records the attempt. It is removed when the form goes
-    away and after every successful export. If the attempt is rejected or Avantio asks for a
-    verification code, the marker stays and later runs do not try again until a person signs
-    in and an export succeeds: a wrong password is never retried every 15 minutes.
+    away and after every successful export. If the attempt is rejected, is interrupted or
+    Avantio asks for a verification code, the marker keeps the reason and the number of
+    attempts in a row, and the next one waits ``RETRY_DELAYS``: a wrong password is never
+    retried every 15 minutes, and a passing hiccup does not stop the sync for days.
     """
 
-    def __init__(self, state_path: Path | None, read_credential=read_windows_credential):
+    def __init__(
+        self,
+        state_path: Path | None,
+        read_credential=read_windows_credential,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ):
         self.state_path = state_path
         self.read_credential = read_credential
+        self.clock = clock
         self.renewed = False
 
     @classmethod
@@ -307,19 +333,46 @@ class AutoLogin:
         value = os.environ.get("AVANTIO_AUTOLOGIN_STATE", "").strip()
         return cls(Path(value) if value else None)
 
-    def _paused_reason(self) -> str | None:
+    def last_failure(self) -> FailedAttempt | None:
         if self.state_path is None or not self.state_path.is_file():
             return None
         try:
-            reason = self.state_path.read_text(encoding="utf-8").strip()
+            text = self.state_path.read_text(encoding="utf-8").strip()
+            modified = datetime.fromtimestamp(self.state_path.stat().st_mtime, UTC)
         except OSError:
-            reason = ""
-        return reason or "intento anterior sin terminar"
+            return FailedAttempt(UNFINISHED, 1, self.clock())
+        try:
+            data = json.loads(text)
+            return FailedAttempt(
+                str(data["reason"]) or UNFINISHED,
+                max(1, int(data["attempts"])),
+                datetime.fromisoformat(data["at"]),
+            )
+        except (ValueError, KeyError, TypeError):
+            # Marker from the previous version: plain reason, the date is the file's.
+            return FailedAttempt(text or UNFINISHED, 1, modified)
 
-    def _pause(self, reason: str) -> None:
+    def next_attempt_at(self) -> datetime | None:
+        failure = self.last_failure()
+        if failure is None:
+            return None
+        delay = RETRY_DELAYS[min(failure.attempts, len(RETRY_DELAYS)) - 1]
+        return failure.at + delay
+
+    def _record(self, reason: str, attempts: int) -> None:
         assert self.state_path is not None
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(reason, encoding="utf-8")
+        self.state_path.write_text(
+            json.dumps(
+                {"reason": reason, "attempts": attempts, "at": self.clock().isoformat()},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    def _fail(self, reason: str) -> None:
+        failure = self.last_failure()
+        self._record(reason, failure.attempts if failure else 1)
 
     def clear(self) -> None:
         if self.state_path is not None:
@@ -328,10 +381,13 @@ class AutoLogin:
     async def sign_in(self, page) -> None:
         if self.state_path is None:
             raise ExportError(f"{EXPIRED}. {SIGN_IN_YOURSELF}")
-        paused = self._paused_reason()
-        if paused:
+        failure = self.last_failure()
+        retry_at = self.next_attempt_at()
+        if failure is not None and retry_at is not None and self.clock() < retry_at:
+            local = retry_at.astimezone().strftime("%d/%m %H:%M")
             raise ExportError(
-                f"{EXPIRED} y el inicio automático está en pausa ({paused}). {SIGN_IN_YOURSELF}"
+                f"{EXPIRED}; el último inicio automático falló ({failure.reason}) "
+                f"y se volverá a intentar solo el {local}."
             )
         credential = self.read_credential()
         if credential is None:
@@ -346,7 +402,7 @@ class AutoLogin:
                 f"{EXPIRED} y no se reconoce el formulario de acceso. {SIGN_IN_YOURSELF}"
             )
 
-        self._pause("intento anterior sin terminar")
+        self._record(UNFINISHED, failure.attempts + 1 if failure else 1)
         username, password = credential
         await username_field.fill(username)
         await password_field.fill(password)
@@ -365,9 +421,10 @@ class AutoLogin:
                 # The submit navigates: the old document can vanish between two checks.
                 continue
             if verification:
-                self._pause("Avantio pide un código de verificación")
+                self._fail("Avantio pide un código de verificación")
                 raise ExportError(
-                    f"{EXPIRED} y Avantio pide un código de verificación. {SIGN_IN_YOURSELF}"
+                    f"{EXPIRED} y Avantio pide un código de verificación; "
+                    "se volverá a intentar solo más tarde."
                 )
             if not form_visible:
                 # The marker stays until confirm(): the form can vanish while the page reloads.
@@ -379,10 +436,11 @@ class AutoLogin:
         self.renewed = True
 
     def reject(self) -> None:
-        self._pause("Avantio no aceptó el usuario o la contraseña guardados")
+        self._fail("Avantio no aceptó el usuario o la contraseña guardados")
         raise ExportError(
-            f"{EXPIRED} y Avantio no aceptó el usuario o la contraseña guardados. "
-            f"{SIGN_IN_YOURSELF}"
+            f"{EXPIRED} y Avantio no aceptó el usuario o la contraseña guardados; "
+            "se volverá a intentar solo más tarde. Si cambió la contraseña, guárdala con "
+            "set-avantio-credential.ps1."
         )
 
 
@@ -408,91 +466,35 @@ async def _first_visible(page, selectors: tuple[str, ...]):
 
 
 async def _verification_requested(page) -> bool:
-    for selector in OTP_PRESENT_SELECTORS:
-        if await page.locator(selector).count():
-            return True
     return await _first_visible(page, OTP_VISIBLE_SELECTORS) is not None
 
 
-async def _download(page, browser, destination: Path) -> None:
-    import_root = destination.parent.resolve()
-    download_dir: Path | None = None
-    cdp = None
-    completed_files: list[str] = []
+async def _download(page, destination: Path) -> None:
+    """Click «Descargar CSV» and copy the finished download to ``destination``.
 
-    def track_progress(event: dict) -> None:
-        if event.get("state") == "completed" and event.get("filePath"):
-            completed_files.append(str(event["filePath"]))
-
+    Playwright keeps the download in its own folder and copies it. Redirecting Chrome's
+    downloads with ``Browser.setDownloadBehavior`` is not used: since Chrome 158 it cancels
+    Avantio's download at once, with 0 bytes, while Playwright's own handling completes it.
+    """
+    async with page.expect_download(timeout=60_000) as download_info:
+        await _click_visible_label(page, "Descargar CSV", ("menuitem", "button", "link"))
+    download = await download_info.value
+    failure = await download.failure()
+    if failure:
+        raise ExportError(f"Avantio no completó la descarga del CSV ({failure}).")
+    if not download.suggested_filename.lower().endswith(".csv"):
+        raise ExportError("Avantio devolvió un archivo que no es CSV.")
     try:
-        cdp = await browser.new_browser_cdp_session()
-        download_dir = Path(tempfile.mkdtemp(prefix="avantio-download-", dir=destination.parent))
-        cdp.on("Browser.downloadProgress", track_progress)
-        await cdp.send(
-            "Browser.setDownloadBehavior",
-            {
-                "behavior": "allow",
-                "downloadPath": str(download_dir),
-                "eventsEnabled": True,
-            },
-        )
-        async with page.expect_download(timeout=60_000) as download_info:
-            await _click_visible_label(page, "Descargar CSV", ("menuitem", "button", "link"))
-        download = await download_info.value
-        if await download.failure():
-            raise ExportError("Avantio no completó la descarga del CSV.")
-        if not download.suggested_filename.lower().endswith(".csv"):
-            raise ExportError("Avantio devolvió un archivo que no es CSV.")
-
-        source: Path | None = None
-        for _ in range(50):
-            for file_path in reversed(completed_files):
-                candidate = Path(file_path).resolve()
-                try:
-                    candidate.relative_to(download_dir.resolve())
-                except ValueError:
-                    continue
-                if candidate.is_file():
-                    source = candidate
-                    break
-            if source is None and download_dir is not None:
-                candidates = [
-                    path
-                    for path in download_dir.iterdir()
-                    if path.is_file() and path.suffix.lower() == ".csv"
-                ]
-                if len(candidates) == 1:
-                    source = candidates[0]
-            if source is not None:
-                break
-            await asyncio.sleep(0.1)
-
-        if source is not None:
-            shutil.copyfile(source, destination)
-        else:
-            # Playwright can copy the completed download when Chrome reports no CDP filePath.
-            await download.save_as(str(destination))
-        if not destination.is_file() or destination.stat().st_size == 0:
-            raise ExportError("No se pudo guardar el CSV descargado.")
-        if destination.stat().st_size > MAX_DOWNLOAD_BYTES:
-            raise ExportError("El CSV supera el límite de 10 MB.")
+        await download.save_as(str(destination))
     finally:
-        if cdp is not None:
-            try:
-                await cdp.send("Browser.setDownloadBehavior", {"behavior": "default"})
-            except PlaywrightError:
-                pass
-            try:
-                await cdp.detach()
-            except PlaywrightError:
-                pass
-        if download_dir is not None:
-            resolved_download_dir = download_dir.resolve()
-            if (
-                resolved_download_dir.parent == import_root
-                and resolved_download_dir.name.startswith("avantio-download-")
-            ):
-                shutil.rmtree(resolved_download_dir, ignore_errors=True)
+        try:
+            await download.delete()
+        except PlaywrightError:
+            pass
+    if not destination.is_file() or destination.stat().st_size == 0:
+        raise ExportError("No se pudo guardar el CSV descargado.")
+    if destination.stat().st_size > MAX_DOWNLOAD_BYTES:
+        raise ExportError("El CSV supera el límite de 10 MB.")
 
 
 async def export_reservations(output: Path, auto_login: AutoLogin | None = None) -> None:
@@ -554,7 +556,7 @@ async def export_reservations(output: Path, auto_login: AutoLogin | None = None)
                 )
 
             await _click_visible_label(page, "Más acciones", ("button", "link"))
-            await _download(page, browser, output)
+            await _download(page, output)
             # The session works again: a later expiry may sign in automatically once more.
             auto_login.clear()
         except PlaywrightTimeoutError as exc:

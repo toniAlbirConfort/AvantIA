@@ -34,8 +34,9 @@ $env:PYTHONIOENCODING = if ([Console]::OutputEncoding.CodePage -eq 65001) {
 }
 
 $env:AVANTIO_IMPORT_DIR = $importPath
-# Marker of the automatic sign-in (app.avantio_chrome_export.AutoLogin): while it exists, an
-# expired session waits for a person. set-avantio-credential.ps1 removes it.
+# Marker of the automatic sign-in (app.avantio_chrome_export.AutoLogin): after a failed
+# attempt it spaces out the next ones (1 h, 2 h, 4 h, then 6 h). set-avantio-credential.ps1
+# removes it.
 $env:AVANTIO_AUTOLOGIN_STATE = Join-Path $localAvantiaPath 'avantio-autologin.txt'
 $env:PYTHONPATH = Join-Path $repoRoot 'backend'
 
