@@ -848,6 +848,7 @@ def test_transactional_webhook_matches_by_message_id(client, data, monkeypatch):
         MailingRecipient.email == "jan@example.test",
     ))
     jan.message_id = "<abc@smtp-relay.mailin.fr>"
+    jan.send_status = "sent"
     data.commit()
     monkeypatch.setattr(get_settings(), "brevo_webhook_token", "tok")
     operator = client.headers["Authorization"]
@@ -882,6 +883,12 @@ def test_transactional_webhook_matches_by_message_id(client, data, monkeypatch):
     assert len(stats["tests"]) == 1
     assert stats["tests"][0]["email"] == "toni@albirconfort.es"
     assert stats["tests"][0]["events"] == ["spam"] and stats["tests"][0]["outcome"] == "spam"
+    # Who did what, per guest who was sent the email (the test email is not among them).
+    people = {item["email"]: item for item in stats["people"]}
+    assert set(people) == {"jan@example.test"}
+    assert people["jan@example.test"]["outcome"] == "opened"
+    assert people["jan@example.test"]["events"] == ["delivered", "opened"]
+    assert people["jan@example.test"]["opened_at"] is not None
 
 
 def test_brevo_mail_payload_and_errors(monkeypatch):

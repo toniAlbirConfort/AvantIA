@@ -40,6 +40,8 @@ SUPPRESSING = {
     "unsubscribed": "unsubscribe", "spam": "spam", "hard_bounce": "hard_bounce",
     "blocked": "blocked", "invalid": "invalid",
 }
+# Events whose reason (the receiving server's answer) explains why the email did not arrive.
+FAILURES = {"hard_bounce", "soft_bounce", "blocked", "invalid", "deferred", "error"}
 # Each recipient's outcome is the strongest event they had, in this order.
 OUTCOMES = ("spam", "unsubscribed", "hard_bounce", "blocked", "invalid", "click", "opened",
             "delivered", "soft_bounce", "deferred", "error")
@@ -167,7 +169,62 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
         .group_by(MailingEvent.event)
     ).all())
     return {"counts": counts, "last_event_at": last, "tag": f"avantia-{campaign_id}",
-            "test_events": tests, "tests": test_messages(db, campaign_id)}
+            "test_events": tests, "tests": test_messages(db, campaign_id),
+            "people": recipient_results(db, campaign_id)}
+
+
+def recipient_results(db: Session, campaign_id: int) -> list[dict]:
+    """What Brevo reported of each guest who was sent the email, strongest outcome first.
+
+    A guest without events yet has outcome None: the email went out and Brevo has not
+    said anything about it. Proxy opens (a mail server loading the images on its own) are
+    kept as an event but do not count as an opening, as in the totals.
+    """
+    people: dict[int, dict] = {}
+    for row in db.execute(
+        select(
+            MailingRecipient.id, MailingRecipient.display_name, MailingRecipient.email,
+            MailingRecipient.language, MailingRecipient.sent_at,
+        ).where(
+            MailingRecipient.campaign_id == campaign_id,
+            MailingRecipient.send_status == "sent",
+        )
+    ):
+        people[row.id] = {
+            "id": row.id, "name": row.display_name, "email": row.email,
+            "language": row.language, "sent_at": row.sent_at, "events": [], "links": [],
+            "opened_at": None, "clicked_at": None, "reason": None, "last_at": None,
+        }
+    for event in db.scalars(
+        select(MailingEvent)
+        .where(
+            MailingEvent.campaign_id == campaign_id,
+            MailingEvent.test.is_(False),
+            MailingEvent.recipient_id.is_not(None),
+        )
+        .order_by(MailingEvent.occurred_at)
+    ):
+        item = people.get(event.recipient_id)
+        if item is None:
+            continue
+        if event.event not in item["events"]:
+            item["events"].append(event.event)
+        if event.event == "opened" and item["opened_at"] is None:
+            item["opened_at"] = event.occurred_at
+        if event.event == "click":
+            item["clicked_at"] = item["clicked_at"] or event.occurred_at
+            if event.url and event.url not in item["links"]:
+                item["links"].append(event.url)
+        if event.reason and event.event in FAILURES:
+            item["reason"] = event.reason
+        item["last_at"] = event.occurred_at
+    rank = {name: index for index, name in enumerate(OUTCOMES)}
+    for item in people.values():
+        item["outcome"] = next((name for name in OUTCOMES if name in item["events"]), None)
+    return sorted(
+        people.values(),
+        key=lambda item: (rank.get(item["outcome"], len(OUTCOMES)), (item["name"] or "").lower()),
+    )
 
 
 def test_messages(db: Session, campaign_id: int, limit: int = 20) -> list[dict]:

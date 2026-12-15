@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, CalendarClock, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { api } from './api'
-import type { CampaignBrevoStats, CampaignLot, CampaignLotStatus, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
+import type { CampaignBrevoStats, CampaignPersonResult, CampaignLot, CampaignLotStatus, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
@@ -139,8 +139,57 @@ function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
       <Metric label="Bajas y spam" value={counts.unsubscribed + counts.spam} detail={`${integer.format(counts.spam)} marcaron spam · no recibirán más`} tone={counts.spam ? 'text-destructive' : ''} />
     </div>
     <p className="text-xs text-muted-foreground">{integer.format(counts.hard_bounce)} rebotes definitivos y {integer.format(rejected)} direcciones bloqueadas o no válidas (ya no se les escribirá), {integer.format(counts.soft_bounce)} rebotes temporales. Último evento: {formatDate(stats.last_event_at, true)}. Etiqueta en Brevo: <code className="select-all font-mono">{stats.tag}</code>.</p>
+    {stats.people?.length ? <PeopleResults items={stats.people} /> : null}
     {testLine}
   </div>
+}
+
+// Each guest who was sent the email with what Brevo reported: closed until the team wants it.
+const PEOPLE_FILTERS: { key: string; label: string; match: (outcome: CampaignOutcome | null) => boolean }[] = [
+  { key: 'all', label: 'Todos', match: () => true },
+  { key: 'click', label: 'Hicieron clic', match: outcome => outcome === 'click' },
+  { key: 'opened', label: 'Abrieron', match: outcome => outcome === 'opened' },
+  { key: 'delivered', label: 'Entregado, sin abrir', match: outcome => outcome === 'delivered' },
+  { key: 'bounced', label: 'Rebotes y errores', match: outcome => ['hard_bounce', 'soft_bounce', 'blocked', 'invalid', 'deferred', 'error'].includes(outcome || '') },
+  { key: 'left', label: 'Bajas y spam', match: outcome => outcome === 'unsubscribed' || outcome === 'spam' },
+  { key: 'none', label: 'Sin noticias', match: outcome => outcome === null },
+]
+
+function personDetail(item: CampaignPersonResult) {
+  if (item.links.length) return <>Clic el {formatDate(item.clicked_at, true)}{item.links.map(link => <span key={link} className="block truncate text-xs text-muted-foreground" title={link}>{link.replace(/^https?:\/\//, '')}</span>)}</>
+  if (item.reason) return <span className="line-clamp-2 text-xs text-muted-foreground" title={item.reason}>{item.reason}</span>
+  if (item.opened_at) return <>Abrió el {formatDate(item.opened_at, true)}</>
+  if (item.outcome === null) return <span className="text-muted-foreground">Enviado el {formatDate(item.sent_at, true)}; Brevo aún no ha informado</span>
+  return <span className="text-muted-foreground">—</span>
+}
+
+function PeopleResults({ items }: { items: CampaignPersonResult[] }) {
+  const [filter, setFilter] = useState('all')
+  const current = PEOPLE_FILTERS.find(item => item.key === filter) || PEOPLE_FILTERS[0]
+  const shown = items.filter(item => current.match(item.outcome))
+  return <details className="rounded-lg border border-border bg-card">
+    <summary className="cursor-pointer select-text px-4 py-3 text-sm font-semibold" onClick={keepDetailsOnSelection}>Cliente a cliente: quién abrió, hizo clic o rebotó ({integer.format(items.length)})</summary>
+    <div className="grid gap-3 border-t border-border p-4">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por resultado">{PEOPLE_FILTERS.map(option => {
+        const count = items.filter(item => option.match(item.outcome)).length
+        if (!count && option.key !== 'all') return null
+        return <Button key={option.key} type="button" size="sm" variant={filter === option.key ? 'secondary' : 'outline'} aria-pressed={filter === option.key} onClick={() => setFilter(option.key)}>{option.label} <span className="tabular-nums text-muted-foreground">{integer.format(count)}</span></Button>
+      })}</div>
+      <p className="text-xs text-muted-foreground">Cada cliente aparece con su resultado más importante. La apertura es orientativa: algunos correos cargan las imágenes solos y otros las bloquean.</p>
+      <div className="overflow-x-auto">
+        <Table className="min-w-[44rem]">
+          <TableHeader><TableRow><TableHead>Cliente</TableHead><TableHead>Idioma</TableHead><TableHead>Resultado</TableHead><TableHead>Detalle</TableHead><TableHead>Último aviso</TableHead></TableRow></TableHeader>
+          <TableBody>{shown.map(item => <TableRow key={item.id}>
+            <TableCell className="text-sm"><span className="block font-medium">{item.name}</span>{item.email && <span className="block text-xs text-muted-foreground">{item.email}</span>}</TableCell>
+            <TableCell className="text-sm uppercase">{item.language}</TableCell>
+            <TableCell>{item.outcome ? <Badge className={OUTCOME_TONES[item.outcome]}>{OUTCOME_LABELS[item.outcome]}</Badge> : <Badge className={QUIET}>Sin noticias</Badge>}</TableCell>
+            <TableCell className="max-w-80 text-sm">{personDetail(item)}</TableCell>
+            <TableCell className="whitespace-nowrap text-sm tabular-nums">{item.last_at ? formatDate(item.last_at, true) : '—'}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </div>
+    </div>
+  </details>
 }
 
 // The test emails sent to the team, each with what Brevo reported: kept out of the results.
