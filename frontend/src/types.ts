@@ -300,7 +300,12 @@ export type CampaignOutcome =
   | 'soft_bounce' | 'deferred' | 'error'
 export type CampaignBrevoStats = {
   counts: Record<CampaignOutcome, number>; last_event_at: string | null; tag: string
-  test_events: Record<string, number>; tests: CampaignTestMessage[]
+  test_events: Record<string, number>; tests: CampaignTestMessage[]; people: CampaignPersonResult[]
+}
+export type CampaignPersonResult = {
+  id: number; name: string; email: string | null; language: string; sent_at: string | null
+  events: string[]; links: string[]; opened_at: string | null; clicked_at: string | null
+  reason: string | null; last_at: string | null; outcome: CampaignOutcome | null
 }
 export type CampaignTestMessage = {
   email: string; first_at: string; last_at: string; events: CampaignOutcome[]; links: string[]; outcome: CampaignOutcome | null
