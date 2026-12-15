@@ -193,6 +193,12 @@ function Invoke-AvantioSync {
         if (@($exportOutput | ForEach-Object { [string]$_ }) -match 'renovada automáticamente') {
             Write-SyncLog -Message 'Sesión de Avantio renovada automáticamente.'
         }
+        # After a renewal the exporter turns Avantio's «Mantener sesión iniciada» on.
+        foreach ($line in @($exportOutput | ForEach-Object { [string]$_ })) {
+            if ($line.StartsWith('Mantener sesión iniciada:')) {
+                Write-SyncLog -Message $line
+            }
+        }
         $importOutput = Invoke-ComposeWorker -Arguments @('import', $containerCsvPath)
         $summary = @($importOutput | ForEach-Object { [string]$_ }) -join ' '
         Write-SyncLog -Message $(if ($summary) { $summary } else { 'Sincronización completada.' })

@@ -577,3 +577,86 @@ def test_sign_in_again_confirms_when_the_reloaded_page_has_no_form(tmp_path):
     )
     assert auto_login.renewed
     assert not auto_login.state_path.exists()
+
+
+KEEP_SESSION_HTML = """
+<input type="checkbox" name="checkboxsession-persist-toogle" {checked}>
+<script>
+  window.sent = [];
+  window.urlAjaxAuthentication = 'https://app.avantio.pro/index.php?module=Authentication';
+  window.jQuery = function () {{}};
+  window.jQuery.ajax = (options) => {{
+    window.sent.push(options);
+    return Promise.resolve({{status: {status}}});
+  }};
+</script>
+"""
+
+
+def run_keep_session(html: str):
+    async def run():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as playwright:
+            try:
+                browser = await playwright.chromium.launch()
+            except avantio_chrome_export.PlaywrightError:
+                pytest.skip("Chromium de Playwright no está instalado")
+            try:
+                page = await browser.new_page()
+                # Served under Avantio's host so the page's own globals are trusted.
+                await page.route(
+                    "https://app.avantio.pro/**",
+                    lambda route: route.fulfill(content_type="text/html", body=html),
+                )
+                await page.goto("https://app.avantio.pro/index.php")
+                result = await avantio_chrome_export._keep_session(page)
+                sent = await page.evaluate("() => window.sent || []")
+                checked = await page.evaluate(
+                    "() => document.querySelector('input')?.checked ?? null"
+                )
+                return result, sent, checked
+            finally:
+                await browser.close()
+
+    return asyncio.run(run())
+
+
+def test_renewed_session_asks_avantio_to_keep_it():
+    result, sent, checked = run_keep_session(KEEP_SESSION_HTML.format(checked="", status=200))
+    assert result == "enabled"
+    assert [item["data"] for item in sent] == [
+        {"functionName": "rememberSession", "isChecked": True}
+    ]
+    assert sent[0]["type"] == "POST"
+    assert checked is True
+
+
+def test_session_already_kept_sends_nothing():
+    result, sent, _ = run_keep_session(
+        KEEP_SESSION_HTML.format(checked="checked", status=200)
+    )
+    assert result == "already"
+    assert sent == []
+
+
+def test_rejected_keep_session_is_reported_without_failing():
+    result, _, checked = run_keep_session(KEEP_SESSION_HTML.format(checked="", status=500))
+    assert result == "rejected"
+    assert checked is False
+
+
+def test_keep_session_needs_avantio_own_page_code():
+    result, sent, _ = run_keep_session("<p>Panel</p>")
+    assert result == "unavailable"
+    assert sent == []
+
+
+def test_keep_session_is_only_tried_on_avantio():
+    class OtherSite:
+        url = "https://example.com/"
+
+        async def evaluate(self, script):
+            raise AssertionError("no debe ejecutarse fuera de Avantio")
+
+    assert asyncio.run(avantio_chrome_export._keep_session(OtherSite())) == "unavailable"
