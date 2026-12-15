@@ -327,6 +327,8 @@ class AutoLogin:
         self.read_credential = read_credential
         self.clock = clock
         self.renewed = False
+        # Outcome of turning «Mantener sesión iniciada» on after a renewal (see _keep_session).
+        self.kept_session: str | None = None
 
     @classmethod
     def from_environment(cls) -> AutoLogin:
@@ -497,6 +499,51 @@ async def _download(page, destination: Path) -> None:
         raise ExportError("El CSV supera el límite de 10 MB.")
 
 
+# Avantio's «Mantener sesión iniciada» (user menu, and a slide shown once after signing in)
+# keeps the session on this device. A session opened by the automatic sign-in lacks it and
+# Avantio closes it within two hours, so every sync had to sign in again. This sends the
+# request the toggle itself sends, with the page's own jQuery and endpoint.
+KEEP_SESSION_SCRIPT = """async () => {
+  const toggles = [...document.querySelectorAll('[name="checkboxsession-persist-toogle"]')];
+  if (toggles.some((toggle) => toggle.checked)) return 'already';
+  if (typeof window.jQuery !== 'function' || !window.urlAjaxAuthentication) return 'unavailable';
+  try {
+    const response = await window.jQuery.ajax({
+      url: window.urlAjaxAuthentication, type: 'POST', dataType: 'json',
+      data: {functionName: 'rememberSession', isChecked: true},
+    });
+    if (!response || Number(response.status) !== 200) return 'rejected';
+  } catch (error) {
+    return 'failed';
+  }
+  toggles.forEach((toggle) => { toggle.checked = true; toggle.defaultChecked = true; });
+  return 'enabled';
+}"""
+KEEP_SESSION_DONE = ("enabled", "already")
+
+
+async def _keep_session(page) -> str:
+    """Ask Avantio to keep the session on: ``enabled``, ``already`` or why it could not."""
+    if urlsplit(page.url).hostname != "app.avantio.pro":
+        return "unavailable"
+    try:
+        return str(await page.evaluate(KEEP_SESSION_SCRIPT))
+    except PlaywrightError:
+        return "failed"
+
+
+async def _keep_renewed_session(page) -> str:
+    """After an automatic sign-in, turn «Mantener sesión iniciada» on. Never fails the sync."""
+    result = await _keep_session(page)
+    if result != "unavailable":
+        return result
+    try:
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60_000)
+    except PlaywrightError:
+        return "failed"
+    return await _keep_session(page)
+
+
 async def export_reservations(output: Path, auto_login: AutoLogin | None = None) -> None:
     output = _resolve_output(output)
     auto_login = auto_login or AutoLogin(None)
@@ -559,6 +606,8 @@ async def export_reservations(output: Path, auto_login: AutoLogin | None = None)
             await _download(page, output)
             # The session works again: a later expiry may sign in automatically once more.
             auto_login.clear()
+            if auto_login.renewed:
+                auto_login.kept_session = await _keep_renewed_session(page)
         except PlaywrightTimeoutError as exc:
             raise ExportError("Avantio no respondió dentro del tiempo límite.") from exc
         except PlaywrightError as exc:
@@ -582,6 +631,10 @@ def main() -> int:
         asyncio.run(export_reservations(safe_output, auto_login))
         if auto_login.renewed:
             print("Sesión de Avantio renovada automáticamente.")
+        if auto_login.kept_session in KEEP_SESSION_DONE:
+            print("Mantener sesión iniciada: activado en Avantio.")
+        elif auto_login.kept_session is not None:
+            print(f"Mantener sesión iniciada: no se pudo activar ({auto_login.kept_session}).")
         print("Exportación CSV completada.")
         return 0
     except ExportError as exc:
