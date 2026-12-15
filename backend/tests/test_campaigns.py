@@ -291,14 +291,24 @@ def test_unsubscribe_link_suppresses_the_address(client, data):
     ana = data.scalar(select(MailingRecipient).where(
         MailingRecipient.display_name == "Ana García"
     ))
-    client.headers.pop("Authorization")
+    ana.send_status = "sent"
+    data.commit()
+    operator = client.headers.pop("Authorization")
     page = client.get(f"/api/public/campaigns/unsubscribe/{ana.token}")
     assert page.status_code == 200 and "Confirmar la baja" in page.text
     done = client.post(f"/api/public/campaigns/unsubscribe/{ana.token}")
     assert done.status_code == 200
     assert data.scalar(select(MailingSuppression.email)) == "ana@example.test"
     assert client.get("/api/public/campaigns/unsubscribe/nope").status_code == 404
-    assert campaign["id"]
+    # Brevo never hears of it, but the campaign's results count it.
+    client.headers["Authorization"] = operator
+    stats = client.get(f"/api/campaigns/{campaign['id']}").json()["brevo"]
+    assert stats["counts"]["unsubscribed"] == 1 and stats["last_event_at"]
+    assert [(item["email"], item["outcome"]) for item in stats["people"]] == [
+        ("ana@example.test", "unsubscribed")
+    ]
+    listed = client.get(f"/api/campaigns/{campaign['id']}/recipients").json()["items"]
+    assert {item["outcome"] for item in listed if item["id"] == ana.id} == {"unsubscribed"}
 
 
 def test_windows_are_validated_and_matched_to_each_guest(client, data):

@@ -8,6 +8,8 @@ guest; the marketing one, a single tag. Each event is stored once, even if Brevo
 it again. Unsubscribes, spam complaints, hard bounces, blocked and invalid addresses put
 the address on the suppression list, so it never gets another campaign; a spam complaint
 also raises a notification, because it hurts the reputation of the sending domain.
+Unsubscribes made on AvantIA's own page never reach Brevo: the results count them from
+the suppression they leave, tied to the campaign.
 Events of test emails (tag ``avantia-test``) are stored apart and change nothing.
 """
 
@@ -149,6 +151,27 @@ def ingest(db: Session, payload: object) -> dict[str, int]:
     return {"stored": stored, "ignored": ignored}
 
 
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def own_unsubscribes(db: Session, campaign_id: int) -> dict[str, datetime]:
+    """Addresses that unsubscribed from this campaign's link, with when: email -> moment.
+
+    The unsubscribe page is AvantIA's (app.campaigns.unsubscribe), so these never arrive
+    as a Brevo event; the suppression it leaves, tied to the campaign, is the record.
+    """
+    return {
+        email.lower(): created
+        for email, created in db.execute(
+            select(MailingSuppression.email, MailingSuppression.created_at).where(
+                MailingSuppression.campaign_id == campaign_id,
+                MailingSuppression.reason == "unsubscribe",
+            )
+        )
+    }
+
+
 def campaign_stats(db: Session, campaign_id: int) -> dict:
     """People per outcome (each counted once per event type) and the last event."""
     rows = db.execute(
@@ -158,11 +181,26 @@ def campaign_stats(db: Session, campaign_id: int) -> dict:
     ).all()
     counts = {event: 0 for event in OUTCOMES}
     counts.update({event: count for event, count in rows if event in counts})
+    # Unsubscribes made on AvantIA's own page: Brevo never hears of them.
+    own = own_unsubscribes(db, campaign_id)
+    if own:
+        reported = {
+            email.lower() for email in db.scalars(
+                select(MailingEvent.email).where(
+                    MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(False),
+                    MailingEvent.event == "unsubscribed",
+                )
+            )
+        }
+        counts["unsubscribed"] += len(set(own) - reported)
     last = db.scalar(
         select(func.max(MailingEvent.occurred_at)).where(
             MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(False)
         )
     )
+    if own:
+        newest = max(own.values())
+        last = newest if last is None else max(_aware(last), _aware(newest))
     tests = dict(db.execute(
         select(MailingEvent.event, func.count())
         .where(MailingEvent.campaign_id == campaign_id, MailingEvent.test.is_(True))
@@ -218,6 +256,15 @@ def recipient_results(db: Session, campaign_id: int) -> list[dict]:
         if event.reason and event.event in FAILURES:
             item["reason"] = event.reason
         item["last_at"] = event.occurred_at
+    own = own_unsubscribes(db, campaign_id)
+    for item in people.values():
+        moment = own.get((item["email"] or "").lower())
+        if moment is None:
+            continue
+        if "unsubscribed" not in item["events"]:
+            item["events"].append("unsubscribed")
+        if item["last_at"] is None or _aware(item["last_at"]) < _aware(moment):
+            item["last_at"] = moment
     rank = {name: index for index, name in enumerate(OUTCOMES)}
     for item in people.values():
         item["outcome"] = next((name for name in OUTCOMES if name in item["events"]), None)
@@ -261,6 +308,14 @@ def recipient_outcomes(db: Session, recipient_ids: list[int]) -> dict[int, str]:
         .distinct()
     ):
         seen.setdefault(recipient_id, set()).add(event)
+    # Unsubscribed on AvantIA's page from the campaign each recipient belongs to.
+    for recipient_id in db.scalars(
+        select(MailingRecipient.id)
+        .join(MailingSuppression, (MailingSuppression.campaign_id == MailingRecipient.campaign_id)
+              & (func.lower(MailingSuppression.email) == func.lower(MailingRecipient.email)))
+        .where(MailingRecipient.id.in_(recipient_ids), MailingSuppression.reason == "unsubscribe")
+    ):
+        seen.setdefault(recipient_id, set()).add("unsubscribed")
     return {
         recipient_id: next(event for event in OUTCOMES if event in events)
         for recipient_id, events in seen.items()
