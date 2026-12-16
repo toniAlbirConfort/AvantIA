@@ -35,6 +35,10 @@ demand: interés en una nueva estancia, disponibilidad, precio o información pa
 guest_service: gestión de una reserva existente o de una estancia en curso, como cambios,
 cancelaciones o incidencias.
 non_demand: spam, avisos automáticos, mensajes sociales o asuntos ajenos al alojamiento.
+Las confirmaciones, prerreservas y notificaciones que envían plataformas y gestores (Airbnb,
+Booking, Avantio, Vrbo, agencias o portales) no son demand aunque lleven fechas, huéspedes y
+precio: no las escribe un cliente pidiendo información. Tampoco lo son los correos que piden un
+pago o depósito por adelantado o abrir enlaces o fotos sin una consulta real (posible fraude).
 uncertain: no se puede decidir con el contexto disponible.
 
 Usa high solo cuando el texto y contexto lo dejan claro; usa medium o low si faltan datos o hay

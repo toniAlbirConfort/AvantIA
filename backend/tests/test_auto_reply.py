@@ -40,6 +40,8 @@ def auto_reply_settings(monkeypatch):
     monkeypatch.setattr(settings, "auto_reply_banner", True)
     monkeypatch.setattr(settings, "auto_reply_banner_url", "https://albirconfort-holidays.com/")
     monkeypatch.setattr(settings, "auto_reply_sent_folder", "")
+    # The extra model question has its own tests; the rest run without a model.
+    monkeypatch.setattr(settings, "auto_reply_human_check", False)
     return settings
 
 
@@ -57,6 +59,7 @@ def add_email(
     language="es",
     kind="inquiry",
     conversation=None,
+    automated_hint=None,
 ):
     if conversation is None:
         conversation = Conversation(
@@ -81,6 +84,7 @@ def add_email(
         classification_label=label,
         classification_confidence=confidence,
         classification_data={"language": language},
+        automated_hint=automated_hint,
     )
     db.add(message)
     db.commit()
@@ -603,3 +607,129 @@ def test_resume_cannot_turn_on_what_env_leaves_off(db, auto_reply_settings):
     auto_reply_settings.auto_reply_mode = "off"
     auto_reply.set_paused(db, paused=False, user_id=None)
     assert auto_reply.mode(db) == "off"
+
+
+# Real cases that got an acknowledgement before these filters (addresses anonymised).
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        (
+            {
+                "sender": "Airbnb <automated@airbnb.com>",
+                "subject": "Reserva confirmada: Louis llega el 2 ene.",
+            },
+            "platform_sender",
+        ),
+        (
+            {
+                "sender": "notifications@avantio.com",
+                "subject": "Reserva: alojamiento AVENIDA BLQ.B en Albir desde www.airbnb.com",
+            },
+            "platform_sender",
+        ),
+        ({"sender": "Reservas <reservas@mail.airbnb.com>"}, "platform_sender"),
+        ({"sender": "Portal <automated@portal.example.test>"}, "automated_sender"),
+        ({"sender": "notifications@channel.example.test"}, "automated_sender"),
+        ({"sender": "no-reply-bookings@channel.example.test"}, "automated_sender"),
+        ({"sender": "alerts.es@channel.example.test"}, "automated_sender"),
+        ({"automated_hint": "List-Unsubscribe"}, "automated_headers"),
+    ],
+)
+def test_machines_never_get_an_acknowledgement(db, overrides, reason):
+    _, message = add_email(db, **overrides)
+    decision = decide(db, message)
+    assert not decision.eligible
+    assert decision.reason == reason
+
+
+@pytest.mark.parametrize(
+    "sender",
+    ["Ana <ana.notifications.fan@example.test>", "Newman <newman@example.test>",
+     "Info Lover <autumn@example.test>"],
+)
+def test_machine_words_inside_a_person_address_are_fine(db, sender):
+    _, message = add_email(db, sender=sender)
+    assert decide(db, message).eligible
+
+
+def test_platform_domains_are_configurable(db, auto_reply_settings, monkeypatch):
+    monkeypatch.setattr(auto_reply_settings, "auto_reply_blocked_domains", "example.test")
+    _, message = add_email(db)
+    assert decide(db, message).reason == "platform_sender"
+
+
+def test_automated_headers_are_detected():
+    from app.mail import automated_hint
+
+    message = EmailMessage()
+    message["From"] = "Ana <ana@example.test>"
+    assert automated_hint(message) is None
+    message["List-Unsubscribe"] = "<mailto:unsubscribe@example.test>"
+    assert automated_hint(message) == "List-Unsubscribe"
+    bounce = EmailMessage()
+    bounce["Return-Path"] = "<>"
+    assert automated_hint(bounce) == "Return-Path"
+
+
+def _human_check(monkeypatch, settings, answer):
+    monkeypatch.setattr(settings, "auto_reply_human_check", True)
+    calls = []
+
+    async def fake_ollama(system, user, **kwargs):
+        calls.append(system)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr("app.integrations.ollama_json", fake_ollama)
+    return calls
+
+
+PERSON = {"written_by_person": True, "own_enquiry": True, "suspicious": False,
+          "confidence": "high", "reason": "Consulta de un cliente."}
+
+
+def test_human_check_lets_a_person_through(db, monkeypatch, auto_reply_settings):
+    calls = _human_check(monkeypatch, auto_reply_settings, PERSON)
+    _, message = add_email(db, received=datetime.now(UTC))
+    monkeypatch.setattr(auto_reply, "is_out_of_hours", lambda moment: True)
+    asyncio.run(auto_reply.run(db, message.id))
+    assert calls == [auto_reply.HUMAN_CHECK_SYSTEM]
+    assert db.scalar(select(AutoReply).where(AutoReply.message_id == message.id)).mode == "shadow"
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ({**PERSON, "written_by_person": False}, "not_written_by_person"),
+        ({**PERSON, "own_enquiry": False}, "not_own_enquiry"),
+        ({**PERSON, "suspicious": True}, "suspicious"),
+        ({**PERSON, "suspicious": None}, "suspicious"),
+        ({**PERSON, "confidence": "medium"}, "human_check_unsure"),
+        ({}, "not_written_by_person"),
+        (RuntimeError("Ollama caído"), "human_check_failed:RuntimeError"),
+    ],
+)
+def test_human_check_blocks_anything_but_a_clear_yes(
+    db, monkeypatch, auto_reply_settings, answer, reason
+):
+    _human_check(monkeypatch, auto_reply_settings, answer)
+    _, message = add_email(db, received=datetime.now(UTC))
+    monkeypatch.setattr(auto_reply, "is_out_of_hours", lambda moment: True)
+    asyncio.run(auto_reply.run(db, message.id))
+    assert db.scalar(select(AutoReply).where(AutoReply.message_id == message.id)) is None
+    skipped = db.scalar(select(AuditEvent).where(AuditEvent.action == "auto_reply.skipped"))
+    assert skipped.detail["reason"] == reason
+
+
+def test_human_check_is_not_asked_for_messages_already_filtered_out(
+    db, monkeypatch, auto_reply_settings
+):
+    calls = _human_check(monkeypatch, auto_reply_settings, PERSON)
+    _, message = add_email(db, sender="Airbnb <automated@airbnb.com>")
+    asyncio.run(auto_reply.run(db, message.id))
+    assert calls == []
+
+
+def test_classifier_knows_platform_notifications_are_not_demand():
+    assert "Airbnb" in CLASSIFY_SYSTEM and "Avantio" in CLASSIFY_SYSTEM
