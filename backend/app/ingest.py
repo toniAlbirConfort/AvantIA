@@ -45,6 +45,7 @@ def ingest(
     source_url: str | None = None,
     booking: bool = False,
     email_date: datetime | None = None,
+    automated_hint: str | None = None,
 ) -> tuple[Message, bool]:
     # Customers sometimes paste card numbers or IBANs; never store or show them in full.
     body = redact_payment_data(body) or ""
@@ -97,6 +98,7 @@ def ingest(
         references=references,
         source_url=source_url,
         email_date=email_date,
+        automated_hint=automated_hint,
     )
     db.add(message)
     db.flush()

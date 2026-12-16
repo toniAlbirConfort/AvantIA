@@ -96,6 +96,17 @@ class Settings(BaseSettings):
     auto_reply_banner_url: str = "https://albirconfort-holidays.com/"
     # IMAP folder that keeps a copy of each acknowledgement sent (e.g. "Elementos enviados").
     auto_reply_sent_folder: str = ""
+    # Booking platforms and channel managers: their mail is never a customer writing in person,
+    # even when the classifier sees dates and guests in it. Subdomains are included.
+    auto_reply_blocked_domains: str = (
+        "airbnb.com,airbnb.es,airbnbmail.com,avantio.com,booking.com,expedia.com,vrbo.com,"
+        "homeaway.com,holidu.com,hometogo.com,tripadvisor.com,muchosol.com,rentalia.com,"
+        "e-domizil.de,interhome.com,novasol.com,belvilla.com,traum-ferienwohnungen.de"
+    )
+    # Second question to the model, only for the messages that pass every other filter: is it
+    # a person asking for themselves, without asking for payments or to open links? If the
+    # model fails or doubts, nothing is sent.
+    auto_reply_human_check: bool = True
     admin_username: str = ""
     admin_password: str = ""
     avantio_export_url: str = ""

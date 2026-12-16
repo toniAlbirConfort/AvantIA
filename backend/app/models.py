@@ -92,6 +92,8 @@ class Message(Base):
     classification_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When the sender wrote it (email Date header); created_at is when AvantIA ingested it.
     email_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Header that marks a machine-sent email (List-Unsubscribe, Feedback-ID...), if any.
+    automated_hint: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 

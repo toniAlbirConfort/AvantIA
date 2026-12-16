@@ -129,6 +129,25 @@ def _booking(sender: str) -> bool:
     )
 
 
+# Headers that mailing tools, platforms and robots add and a person writing from their own
+# mailbox does not. They do not stop the email from entering AvantIA; they only stop the
+# out-of-hours acknowledgement from answering a machine.
+AUTOMATED_HEADERS = (
+    "List-Unsubscribe", "List-Id", "Feedback-ID", "X-Auto-Response-Suppress", "X-Autoreply",
+    "X-Autorespond", "X-Campaign", "X-Mailgun-Tag", "X-SES-Outgoing", "X-SG-EID",
+)
+
+
+def automated_hint(message) -> str | None:
+    """The first header that marks this email as machine-sent, or None."""
+    for name in AUTOMATED_HEADERS:
+        if message.get(name) is not None:
+            return name
+    if str(message.get("Return-Path", "")).strip() == "<>":
+        return "Return-Path"
+    return None
+
+
 def _source_link(message_id: str) -> str | None:
     template = get_settings().mail_message_url_template
     return template.replace("{message_id}", quote(message_id, safe="")) if template else None
@@ -230,6 +249,7 @@ def poll_mail(db: Session) -> int:
                     source_url=_source_link(provider_id),
                     booking=_booking(sender),
                     email_date=_email_date(message),
+                    automated_hint=automated_hint(message),
                 )
                 count += int(not duplicate)
                 cursor.last_uid = uid
