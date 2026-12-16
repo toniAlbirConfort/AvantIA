@@ -155,7 +155,14 @@ const PEOPLE_FILTERS: { key: string; label: string; match: (outcome: CampaignOut
   { key: 'none', label: 'Sin noticias', match: outcome => outcome === null },
 ]
 
+const UNSUBSCRIBE_SOURCES = {
+  link: 'Con el enlace de baja del email',
+  mail_button: 'Con el botón «Cancelar suscripción» de su correo, sin abrir el email',
+  brevo: 'Comunicada por Brevo',
+}
+
 function personDetail(item: CampaignPersonResult) {
+  if (item.unsubscribe_source) return <>Baja el {formatDate(item.unsubscribed_at, true)}<span className="block text-xs text-muted-foreground">{UNSUBSCRIBE_SOURCES[item.unsubscribe_source]}</span></>
   if (item.links.length) return <>Clic el {formatDate(item.clicked_at, true)}{item.links.map(link => <span key={link} className="block truncate text-xs text-muted-foreground" title={link}>{link.replace(/^https?:\/\//, '')}</span>)}</>
   if (item.reason) return <span className="line-clamp-2 text-xs text-muted-foreground" title={item.reason}>{item.reason}</span>
   if (item.opened_at) return <>Abrió el {formatDate(item.opened_at, true)}</>

@@ -306,6 +306,7 @@ export type CampaignPersonResult = {
   id: number; name: string; email: string | null; language: string; sent_at: string | null
   events: string[]; links: string[]; opened_at: string | null; clicked_at: string | null
   reason: string | null; last_at: string | null; outcome: CampaignOutcome | null
+  unsubscribed_at: string | null; unsubscribe_source: 'link' | 'mail_button' | 'brevo' | null
 }
 export type CampaignTestMessage = {
   email: string; first_at: string; last_at: string; events: CampaignOutcome[]; links: string[]; outcome: CampaignOutcome | null

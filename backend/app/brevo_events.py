@@ -232,6 +232,7 @@ def recipient_results(db: Session, campaign_id: int) -> list[dict]:
             "id": row.id, "name": row.display_name, "email": row.email,
             "language": row.language, "sent_at": row.sent_at, "events": [], "links": [],
             "opened_at": None, "clicked_at": None, "reason": None, "last_at": None,
+            "unsubscribed_at": None, "unsubscribe_source": None,
         }
     for event in db.scalars(
         select(MailingEvent)
@@ -253,6 +254,8 @@ def recipient_results(db: Session, campaign_id: int) -> list[dict]:
             item["clicked_at"] = item["clicked_at"] or event.occurred_at
             if event.url and event.url not in item["links"]:
                 item["links"].append(event.url)
+        if event.event == "unsubscribed" and item["unsubscribed_at"] is None:
+            item["unsubscribed_at"], item["unsubscribe_source"] = event.occurred_at, "brevo"
         if event.reason and event.event in FAILURES:
             item["reason"] = event.reason
         item["last_at"] = event.occurred_at
@@ -263,6 +266,13 @@ def recipient_results(db: Session, campaign_id: int) -> list[dict]:
             continue
         if "unsubscribed" not in item["events"]:
             item["events"].append("unsubscribed")
+        if item["unsubscribe_source"] is None:
+            # Brevo tracks the links inside the email: a click on the unsubscribe link means
+            # the guest used it; none means the mail program's own button (List-Unsubscribe),
+            # which posts to AvantIA without opening anything.
+            used_link = any("/unsubscribe/" in link for link in item["links"])
+            item["unsubscribed_at"] = moment
+            item["unsubscribe_source"] = "link" if used_link else "mail_button"
         if item["last_at"] is None or _aware(item["last_at"]) < _aware(moment):
             item["last_at"] = moment
     rank = {name: index for index, name in enumerate(OUTCOMES)}

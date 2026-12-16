@@ -307,6 +307,9 @@ def test_unsubscribe_link_suppresses_the_address(client, data):
     assert [(item["email"], item["outcome"]) for item in stats["people"]] == [
         ("ana@example.test", "unsubscribed")
     ]
+    # No click on the link in the email: the mail program's own unsubscribe button.
+    assert stats["people"][0]["unsubscribe_source"] == "mail_button"
+    assert stats["people"][0]["unsubscribed_at"]
     listed = client.get(f"/api/campaigns/{campaign['id']}/recipients").json()["items"]
     assert {item["outcome"] for item in listed if item["id"] == ana.id} == {"unsubscribed"}
 
