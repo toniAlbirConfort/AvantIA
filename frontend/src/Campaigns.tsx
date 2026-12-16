@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, CalendarClock, CalendarPlus, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, CalendarClock, CalendarPlus, ChevronLeft, ChevronRight, ExternalLink, Eye, Mail, Monitor, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, Smartphone, Trash2, UserMinus, UserPlus, X } from 'lucide-react'
 import { api } from './api'
 import type { CampaignBrevoStats, CampaignPersonResult, CampaignLot, CampaignLotStatus, CampaignOutcome, CampaignTestMessage, CampaignSendStatus, CampaignSendSummary, CampaignContent, CampaignContentFields, CampaignDetail, CampaignLanguage, CampaignOffer, CampaignPreview, CampaignRecipient, CampaignSummary, CampaignTemplate, CampaignWindow, CampaignWindowKind, CampaignWindowSuggestions } from './types'
 import { Alert } from './components/ui/alert'
@@ -145,6 +145,7 @@ function BrevoResults({ stats }: { stats: CampaignBrevoStats }) {
 }
 
 // Each guest who was sent the email with what Brevo reported: closed until the team wants it.
+const PEOPLE_PAGE_SIZE = 20
 const PEOPLE_FILTERS: { key: string; label: string; match: (outcome: CampaignOutcome | null) => boolean }[] = [
   { key: 'all', label: 'Todos', match: () => true },
   { key: 'click', label: 'Hicieron clic', match: outcome => outcome === 'click' },
@@ -172,15 +173,19 @@ function personDetail(item: CampaignPersonResult) {
 
 function PeopleResults({ items }: { items: CampaignPersonResult[] }) {
   const [filter, setFilter] = useState('all')
+  const [page, setPage] = useState(0)
   const current = PEOPLE_FILTERS.find(item => item.key === filter) || PEOPLE_FILTERS[0]
-  const shown = items.filter(item => current.match(item.outcome))
+  const matching = items.filter(item => current.match(item.outcome))
+  const pages = Math.max(1, Math.ceil(matching.length / PEOPLE_PAGE_SIZE))
+  const safePage = Math.min(page, pages - 1)
+  const shown = matching.slice(safePage * PEOPLE_PAGE_SIZE, (safePage + 1) * PEOPLE_PAGE_SIZE)
   return <details className="rounded-lg border border-border bg-card">
     <summary className="cursor-pointer select-text px-4 py-3 text-sm font-semibold" onClick={keepDetailsOnSelection}>Cliente a cliente: quién abrió, hizo clic o rebotó ({integer.format(items.length)})</summary>
     <div className="grid gap-3 border-t border-border p-4">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por resultado">{PEOPLE_FILTERS.map(option => {
         const count = items.filter(item => option.match(item.outcome)).length
         if (!count && option.key !== 'all') return null
-        return <Button key={option.key} type="button" size="sm" variant={filter === option.key ? 'secondary' : 'outline'} aria-pressed={filter === option.key} onClick={() => setFilter(option.key)}>{option.label} <span className="tabular-nums text-muted-foreground">{integer.format(count)}</span></Button>
+        return <Button key={option.key} type="button" size="sm" variant={filter === option.key ? 'secondary' : 'outline'} aria-pressed={filter === option.key} onClick={() => { setFilter(option.key); setPage(0) }}>{option.label} <span className="tabular-nums text-muted-foreground">{integer.format(count)}</span></Button>
       })}</div>
       <p className="text-xs text-muted-foreground">Cada cliente aparece con su resultado más importante. La apertura es orientativa: algunos correos cargan las imágenes solos y otros las bloquean.</p>
       <div className="overflow-x-auto">
@@ -195,6 +200,13 @@ function PeopleResults({ items }: { items: CampaignPersonResult[] }) {
           </TableRow>)}</TableBody>
         </Table>
       </div>
+      {pages > 1 && <nav className="flex flex-wrap items-center justify-between gap-2" aria-label="Páginas de clientes">
+        <span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">{integer.format(safePage * PEOPLE_PAGE_SIZE + 1)}–{integer.format(safePage * PEOPLE_PAGE_SIZE + shown.length)} de {integer.format(matching.length)} · página {safePage + 1} de {pages}</span>
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}><ChevronLeft size={15} aria-hidden="true" /> Anterior</Button>
+          <Button type="button" size="sm" variant="outline" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>Siguiente <ChevronRight size={15} aria-hidden="true" /></Button>
+        </div>
+      </nav>}
     </div>
   </details>
 }
